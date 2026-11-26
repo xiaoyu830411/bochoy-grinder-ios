@@ -1,0 +1,75 @@
+import Foundation
+
+/// 可脚本化的假传输层（DECISIONS.md §5 第 2 层）：App 预览、UI 测试与开发联调使用。
+/// 记录全部 GATT 操作；读值、写/读/订阅失败、写延迟均可注入。
+public actor FakeTransport: GATTTransport {
+
+    public enum Op: Equatable, Sendable {
+        case write(CrystalGATT.Characteristic, UInt16)
+        case read(CrystalGATT.Characteristic)
+        case subscribe(CrystalGATT.Characteristic)
+    }
+
+    public struct TransportError: Error, Equatable, Sendable {
+        public enum Kind: Equatable, Sendable { case writeFailed, readFailed, subscribeFailed }
+        public let kind: Kind
+        public let characteristic: CrystalGATT.Characteristic
+
+        public init(kind: Kind, characteristic: CrystalGATT.Characteristic) {
+            self.kind = kind
+            self.characteristic = characteristic
+        }
+    }
+
+    public private(set) var ops: [Op] = []
+    private var writeFailures: Set<CrystalGATT.Characteristic> = []
+    private var readFailures: Set<CrystalGATT.Characteristic> = []
+    private var subscribeFailures: Set<CrystalGATT.Characteristic> = []
+    private var readValues: [CrystalGATT.Characteristic: UInt16] = [:]
+    private var writeDelayNanos: UInt64 = 0
+
+    public init() {}
+
+    public func setWriteFailures(_ value: Set<CrystalGATT.Characteristic>) { writeFailures = value }
+    public func setReadFailures(_ value: Set<CrystalGATT.Characteristic>) { readFailures = value }
+    public func setSubscribeFailures(_ value: Set<CrystalGATT.Characteristic>) { subscribeFailures = value }
+    public func setReadValues(_ value: [CrystalGATT.Characteristic: UInt16]) { readValues = value }
+    public func setWriteDelayNanos(_ value: UInt64) { writeDelayNanos = value }
+
+    public func reset() {
+        ops = []
+        writeFailures = []
+        readFailures = []
+        subscribeFailures = []
+        readValues = [:]
+        writeDelayNanos = 0
+    }
+
+    public func writeWithResponse(_ data: Data, to characteristic: CrystalGATT.Characteristic) async throws {
+        guard let value = CrystalCodec.decode(data) else {
+            throw TransportError(kind: .writeFailed, characteristic: characteristic)
+        }
+        ops.append(.write(characteristic, value))
+        if writeDelayNanos > 0 { try await Task.sleep(nanoseconds: writeDelayNanos) }
+        if writeFailures.contains(characteristic) {
+            throw TransportError(kind: .writeFailed, characteristic: characteristic)
+        }
+    }
+
+    public func read(_ characteristic: CrystalGATT.Characteristic) async throws -> Data {
+        ops.append(.read(characteristic))
+        if readFailures.contains(characteristic) {
+            throw TransportError(kind: .readFailed, characteristic: characteristic)
+        }
+        return CrystalCodec.encode(readValues[characteristic] ?? 0)
+    }
+
+    public func setNotify(_ enabled: Bool, for characteristic: CrystalGATT.Characteristic) async throws {
+        ops.append(.subscribe(characteristic))
+        if subscribeFailures.contains(characteristic) {
+            throw TransportError(kind: .subscribeFailed, characteristic: characteristic)
+        }
+    }
+
+    public func snapshotOps() -> [Op] { ops }
+}

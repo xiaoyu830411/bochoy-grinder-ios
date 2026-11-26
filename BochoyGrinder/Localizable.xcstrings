@@ -1,0 +1,56 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "placeholder.m0" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : { "state" : "translated", "value" : "Under construction (M0)" }
+        },
+        "zh-Hans" : {
+          "stringUnit" : { "state" : "translated", "value" : "建设中（M0）" }
+        }
+      }
+    },
+    "tab.beans" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : { "state" : "translated", "value" : "Beans" }
+        },
+        "zh-Hans" : {
+          "stringUnit" : { "state" : "translated", "value" : "豆子" }
+        }
+      }
+    },
+    "tab.drinks" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : { "state" : "translated", "value" : "Drinks" }
+        },
+        "zh-Hans" : {
+          "stringUnit" : { "state" : "translated", "value" : "饮品" }
+        }
+      }
+    },
+    "tab.records" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : { "state" : "translated", "value" : "Records" }
+        },
+        "zh-Hans" : {
+          "stringUnit" : { "state" : "translated", "value" : "记录" }
+        }
+      }
+    },
+    "tab.settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : { "state" : "translated", "value" : "Settings" }
+        },
+        "zh-Hans" : {
+          "stringUnit" : { "state" : "translated", "value" : "设置" }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

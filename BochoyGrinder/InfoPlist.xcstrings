@@ -1,0 +1,36 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "CFBundleDisplayName" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : { "state" : "translated", "value" : "Bochoy Grinder" }
+        },
+        "zh-Hans" : {
+          "stringUnit" : { "state" : "translated", "value" : "菠菜研磨" }
+        }
+      }
+    },
+    "NSBluetoothAlwaysUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : { "state" : "translated", "value" : "Connect to and control your Bochoy grinder." }
+        },
+        "zh-Hans" : {
+          "stringUnit" : { "state" : "translated", "value" : "用于连接和控制你的菠菜磨豆机。" }
+        }
+      }
+    },
+    "UIBluetoothCentralUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : { "state" : "translated", "value" : "Connect to and control your Bochoy grinder." }
+        },
+        "zh-Hans" : {
+          "stringUnit" : { "state" : "translated", "value" : "用于连接和控制你的菠菜磨豆机。" }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
