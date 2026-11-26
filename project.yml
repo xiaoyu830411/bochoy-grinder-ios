@@ -42,9 +42,12 @@ targets:
       - path: BochoyGrinderTests
     dependencies:
       - target: BochoyGrinder
+      - package: GrinderBLE
+        product: GrinderBLE
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.bocai.grinder.tests
+        GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "6.0"
 schemes:
   BochoyGrinder:

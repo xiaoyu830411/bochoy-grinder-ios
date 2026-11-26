@@ -1,37 +1,49 @@
 import SwiftUI
+import SwiftData
 
-/// M0 占位根视图：四个底部导航（饮品/豆子/记录/设置），验证本地化与工程连通。
-/// 真实页面在 M1/M2 按 docs/DECISIONS.md 实现。
+/// 根视图：四 Tab（饮品/豆子/记录/设置）+ 会话页与快捷补录的全局呈现。
 struct RootTabView: View {
+
+    @Bindable var model: AppModel
+    @Query(sort: \GrindRecord.startedAt, order: .reverse)
+    private var records: [GrindRecord]
+
     var body: some View {
         TabView {
-            PlaceholderTab(titleKey: "tab.drinks", systemImage: "cup.and.saucer")
+            ConfigParamsView(model: model)
                 .tabItem { Label("tab.drinks", systemImage: "cup.and.saucer") }
-            PlaceholderTab(titleKey: "tab.beans", systemImage: "leaf")
-                .tabItem { Label("tab.beans", systemImage: "leaf") }
-            PlaceholderTab(titleKey: "tab.records", systemImage: "clock")
+            NavigationStack {
+                ContentUnavailableView("placeholder.m2", systemImage: "leaf")
+            }
+            .tabItem { Label("tab.beans", systemImage: "leaf") }
+            RecordsView()
                 .tabItem { Label("tab.records", systemImage: "clock") }
-            PlaceholderTab(titleKey: "tab.settings", systemImage: "gearshape")
+            SettingsView(model: model)
                 .tabItem { Label("tab.settings", systemImage: "gearshape") }
         }
-    }
-}
-
-private struct PlaceholderTab: View {
-    let titleKey: String
-    let systemImage: String
-
-    var body: some View {
-        NavigationStack {
-            ContentUnavailableView(
-                LocalizedStringKey(titleKey),
-                systemImage: systemImage,
-                description: Text("placeholder.m0")
-            )
+        .fullScreenCover(isPresented: Binding(
+            get: {
+                switch model.coordinator.phase {
+                case .starting, .grinding: true
+                default: false
+                }
+            },
+            set: { _ in }
+        )) {
+            if case .grinding(let startedAt) = model.coordinator.phase {
+                SessionView(model: model, startedAt: startedAt)
+            } else {
+                ProgressView("state.starting")
+            }
+        }
+        .sheet(isPresented: Bindable(model.coordinator).showsQuickCapture) {
+            if let record = records.first {
+                QuickCaptureView(record: record)
+            }
         }
     }
 }
 
 #Preview {
-    RootTabView()
+    RootTabView(model: AppModel())
 }

@@ -5,7 +5,8 @@ import XCTest
 /// 真实单元测试从 M1 的业务模型开始（TDD 红绿规则）。
 final class ScaffoldSmokeTests: XCTestCase {
 
+    @MainActor
     func test_rootTabView_instantiates() {
-        _ = RootTabView()
+        _ = RootTabView(model: AppModel())
     }
 }
