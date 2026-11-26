@@ -8,7 +8,7 @@ final class GrinderNameBox {
     var value = ""
 }
 
-/// 装配：内存 SwiftData + 可替换传输层。
+/// 装配：磁盘 SwiftData（M2a）+ 可替换传输层。
 /// - demo：FakeTransport + 演示设备脚本（模拟器默认，用于无硬件演示）。
 /// - real：CoreBluetoothTransport（真机默认，连接 Mac 模拟器或真实磨豆机）。
 @MainActor
@@ -47,17 +47,14 @@ final class AppModel {
     private let drink: Drink
     private let profile: GrindProfile
 
-    init(mode: Mode = .default) {
+    init(mode: Mode = .default, container: ModelContainer? = nil) {
         self.mode = mode
         do {
-            container = try ModelContainer(
-                for: Drink.self, GrindProfile.self, GrindRecord.self,
-                configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-            )
+            self.container = try container ?? PersistentStore.makeDefaultContainer()
         } catch {
-            fatalError("演示容器创建失败：\(error)")
+            fatalError("持久化容器创建失败：\(error)")
         }
-        context = ModelContext(container)
+        context = ModelContext(self.container)
         let box = GrinderNameBox()
         nameBox = box
 
@@ -74,18 +71,19 @@ final class AppModel {
             realTransport = real
         }
 
-        drink = Drink(name: "拿铁", type: .espresso, sortOrder: 0)
-        profile = GrindProfile(
-            name: "拿铁标准", drinkId: drink.id, beanIds: [], grinderId: nil,
-            dose: 18, grind: 830, motor: 1200, feed: 88
-        )
-        context.insert(drink)
-        context.insert(profile)
-        try? context.save()
+        do {
+            let (seededDrink, seededProfile) = try SeedData.ensureSeeded(in: context)
+            drink = seededDrink
+            profile = seededProfile
+        } catch {
+            fatalError("种子数据初始化失败：\(error)")
+        }
 
         editState = GrindProfileEditState(
-            savedParameters: GrindParameters(grind: 830, motor: 1200, feed: 88),
-            savedDose: 18
+            savedParameters: GrindParameters(
+                grind: UInt16(profile.grind), motor: UInt16(profile.motor), feed: UInt16(profile.feed)
+            ),
+            savedDose: profile.dose
         )
         let profileId = profile.id
         let profileName = profile.name
