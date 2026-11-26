@@ -1,7 +1,19 @@
 import Foundation
 
-/// 传输层抽象：CoreBluetooth 在 App 层实现，测试用 mock 实现。
+/// 一条 GATT 通知（§6）：原样转发特征与字节，长度校验由消费方负责（§6.3）。
+public struct GATTNotification: Equatable, Sendable {
+    public let characteristic: CrystalGATT.Characteristic
+    public let data: Data
+
+    public init(characteristic: CrystalGATT.Characteristic, data: Data) {
+        self.characteristic = characteristic
+        self.data = data
+    }
+}
+
+/// 传输层抽象：CoreBluetooth 在 App 层实现，测试用 FakeTransport 实现。
 public protocol GATTTransport: Sendable {
+    var notifications: AsyncStream<GATTNotification> { get async }
     func writeWithResponse(_ data: Data, to characteristic: CrystalGATT.Characteristic) async throws
     func read(_ characteristic: CrystalGATT.Characteristic) async throws -> Data
     func setNotify(_ enabled: Bool, for characteristic: CrystalGATT.Characteristic) async throws
@@ -23,6 +35,8 @@ public enum GrinderControllerError: Error, Equatable {
     case invalidValue(UInt16, CrystalGATT.Characteristic)
     /// 必需订阅失败，连接初始化中止（§7.3）。
     case requiredSubscriptionFailed(CrystalGATT.Characteristic)
+    /// 回读值与目标值不一致：未到位，不得解锁启动（DECISIONS.md §4）。
+    case notInPlace(characteristic: CrystalGATT.Characteristic, expected: UInt16, actual: UInt16)
 }
 
 /// 磨豆机控制器（单台设备）。
@@ -117,9 +131,47 @@ public actor GrinderController {
         }
     }
 
+    /// DECISIONS.md §4：完整下发后回读 `SERVO_ANGLE / MT_RPM / XD_RPM` 与目标值比对，
+    /// 全部一致才算发送成功；任一不一致抛 `notInPlace`（UI 显示"未到位"，不得解锁启动）。
+    /// 写与回读是同一个串行单元，防止其他命令在两次操作之间改变设备状态。
+    public func pushAllAndVerify(grind: UInt16, motor: UInt16, feed: UInt16) async throws {
+        let target = try validated(grind, for: .targetAngle)
+        let apply = CrystalCodec.encode(CrystalGATT.BootCommand.applyTarget.rawValue)
+        let motorData = try validated(motor, for: .motorRPM)
+        let feedData = try validated(feed, for: .feedRPM)
+        let transport = self.transport
+        try await serial {
+            try await transport.writeWithResponse(target, to: .targetAngle)
+            try await transport.writeWithResponse(apply, to: .bootSign)
+            try await transport.writeWithResponse(motorData, to: .motorRPM)
+            try await transport.writeWithResponse(feedData, to: .feedRPM)
+            let servo = try await transport.read(.servoAngle)
+            guard let actualServo = CrystalCodec.decode(servo), actualServo == grind else {
+                throw GrinderControllerError.notInPlace(
+                    characteristic: .servoAngle, expected: grind, actual: CrystalCodec.decode(servo) ?? 0
+                )
+            }
+            let motorRead = try await transport.read(.motorRPM)
+            guard let actualMotor = CrystalCodec.decode(motorRead), actualMotor == motor else {
+                throw GrinderControllerError.notInPlace(
+                    characteristic: .motorRPM, expected: motor, actual: CrystalCodec.decode(motorRead) ?? 0
+                )
+            }
+            let feedRead = try await transport.read(.feedRPM)
+            guard let actualFeed = CrystalCodec.decode(feedRead), actualFeed == feed else {
+                throw GrinderControllerError.notInPlace(
+                    characteristic: .feedRPM, expected: feed, actual: CrystalCodec.decode(feedRead) ?? 0
+                )
+            }
+        }
+        snapshot.currentSetting = grind
+        snapshot.targetSetting = grind
+        snapshot.motorRPM = motor
+        snapshot.feed = feed
+    }
+
     /// §5.1 启动。首版仅智能启动（ADR 0003）。
-    public func start() async throws {
-        let data = CrystalCodec.encode(CrystalGATT.BootCommand.smartStart.rawValue)
+    public func start() async throws {        let data = CrystalCodec.encode(CrystalGATT.BootCommand.smartStart.rawValue)
         let transport = self.transport
         try await serial {
             try await transport.writeWithResponse(data, to: .bootSign)

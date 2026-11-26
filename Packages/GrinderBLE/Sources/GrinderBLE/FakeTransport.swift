@@ -30,6 +30,21 @@ public actor FakeTransport: GATTTransport {
 
     public init() {}
 
+    private let broadcaster = Broadcaster<GATTNotification>()
+
+    /// 通知流（§6）。reset/断链后流结束。
+    public var notifications: AsyncStream<GATTNotification> { broadcaster.stream }
+
+    /// 模拟设备主动通知（合法 2 字节值）。
+    public func simulateNotification(characteristic: CrystalGATT.Characteristic, value: UInt16) {
+        broadcaster.yield(GATTNotification(characteristic: characteristic, data: CrystalCodec.encode(value)))
+    }
+
+    /// 模拟原始字节通知（用于错误长度等异常路径）。
+    public func simulateRawNotification(characteristic: CrystalGATT.Characteristic, data: Data) {
+        broadcaster.yield(GATTNotification(characteristic: characteristic, data: data))
+    }
+
     public func setWriteFailures(_ value: Set<CrystalGATT.Characteristic>) { writeFailures = value }
     public func setReadFailures(_ value: Set<CrystalGATT.Characteristic>) { readFailures = value }
     public func setSubscribeFailures(_ value: Set<CrystalGATT.Characteristic>) { subscribeFailures = value }
@@ -43,6 +58,7 @@ public actor FakeTransport: GATTTransport {
         subscribeFailures = []
         readValues = [:]
         writeDelayNanos = 0
+        broadcaster.finish()
     }
 
     public func writeWithResponse(_ data: Data, to characteristic: CrystalGATT.Characteristic) async throws {
