@@ -10,12 +10,10 @@ struct RootTabView: View {
 
     var body: some View {
         TabView {
-            ConfigParamsView(model: model)
+            DrinksView(model: model)
                 .tabItem { Label("tab.drinks", systemImage: "cup.and.saucer") }
-            NavigationStack {
-                ContentUnavailableView("placeholder.m2", systemImage: "leaf")
-            }
-            .tabItem { Label("tab.beans", systemImage: "leaf") }
+            BeansView()
+                .tabItem { Label("tab.beans", systemImage: "leaf") }
             RecordsView()
                 .tabItem { Label("tab.records", systemImage: "clock") }
             SettingsView(model: model)

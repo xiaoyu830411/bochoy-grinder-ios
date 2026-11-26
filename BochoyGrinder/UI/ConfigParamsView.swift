@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 
 /// 配置参数页（M1e 纵切面）：微调 + Dirty 标识 + 打钩保存 + 发送。
 struct ConfigParamsView: View {
@@ -6,6 +7,16 @@ struct ConfigParamsView: View {
     @Bindable var model: AppModel
     @State private var showReady = false
     @State private var showFailure = false
+    @State private var showBeanPicker = false
+    @Query private var beans: [Bean]
+
+    private var linkedBeans: [Bean] {
+        model.profile.beanIds.compactMap { id in beans.first(where: { $0.id == id }) }
+    }
+
+    private var availableBeans: [Bean] {
+        beans.filter { !model.profile.beanIds.contains($0.id) }
+    }
 
     var body: some View {
         NavigationStack {
@@ -25,6 +36,24 @@ struct ConfigParamsView: View {
                             .frame(width: 80)
                     }
                 }
+                Section("profiles.linkedBeans") {
+                    ForEach(linkedBeans) { bean in
+                        HStack {
+                            Text(bean.name)
+                            if bean.isFinished {
+                                Text("beans.finished").font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                model.unlinkBeanFromCurrentProfile(bean)
+                            } label: {
+                                Label("action.delete", systemImage: "trash")
+                            }
+                        }
+                    }
+                    Button("profiles.addBean") { showBeanPicker = true }
+                }
                 Section {
                     Button("action.send") {
                         Task { await model.coordinator.send(model.editState.parametersToPush) }
@@ -40,7 +69,7 @@ struct ConfigParamsView: View {
                     }
                 }
             }
-            .navigationTitle("拿铁 · 拿铁标准")
+            .navigationTitle(model.currentTitle)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { model.saveConfig() } label: {
@@ -62,6 +91,32 @@ struct ConfigParamsView: View {
             }
             .sheet(isPresented: $showReady) {
                 ReadyView(model: model)
+            }
+            .sheet(isPresented: $showBeanPicker) {
+                NavigationStack {
+                    List(availableBeans) { bean in
+                        Button {
+                            model.linkBeanToCurrentProfile(bean)
+                        } label: {
+                            HStack {
+                                Text(bean.name)
+                                Spacer()
+                                Image(systemName: "plus.circle")
+                            }
+                        }
+                    }
+                    .overlay {
+                        if availableBeans.isEmpty {
+                            ContentUnavailableView("profiles.allLinked", systemImage: "checkmark.circle")
+                        }
+                    }
+                    .navigationTitle("profiles.addBean")
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("action.done") { showBeanPicker = false }
+                        }
+                    }
+                }
             }
             .alert("error.title", isPresented: $showFailure) {
                 Button("action.ok", role: .cancel) {}

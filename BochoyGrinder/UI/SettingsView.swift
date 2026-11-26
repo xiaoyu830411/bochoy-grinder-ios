@@ -1,10 +1,13 @@
 import SwiftUI
+import SwiftData
 
 /// 设置页：磨豆机连接。
 /// 演示模式一键连接内置假设备；真实模式扫描 CRYSTAL- 前缀设备并选择连接。
 struct SettingsView: View {
 
     @Bindable var model: AppModel
+    @Environment(\.modelContext) private var context
+    @Query(sort: \Grinder.createdAt) private var pairedGrinders: [Grinder]
 
     var body: some View {
         NavigationStack {
@@ -49,6 +52,20 @@ struct SettingsView: View {
                                 }
                             }
                             .disabled(model.coordinator.isConnected)
+                        }
+                    }
+                }
+                if !pairedGrinders.isEmpty {
+                    Section("settings.paired") {
+                        ForEach(pairedGrinders) { grinder in
+                            Label(grinder.name, systemImage: "checkmark.seal")
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button(role: .destructive) {
+                                        LibraryStore(context: context).deleteGrinder(grinder)
+                                    } label: {
+                                        Label("action.unbind", systemImage: "link.badge.plus")
+                                    }
+                                }
                         }
                     }
                 }

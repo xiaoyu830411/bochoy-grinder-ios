@@ -36,4 +36,20 @@ enum RecordFactory {
             feed: parameters.map { Int($0.feed) }
         )
     }
+
+    /// 对账补记：参数取用户编辑值（默认由配置快照预填，可按机身实际修正，CONTEXT 对账）。
+    static func makeManualRecord(
+        context: ConfigContext,
+        parameters: GrindParameters,
+        startedAt: Date,
+        endedAt: Date
+    ) -> GrindRecord {
+        GrindRecord(
+            origin: .manualReconciliation, manuallyStopped: false,
+            startedAt: startedAt, endedAt: endedAt,
+            configId: context.configId, configName: context.configName, drinkName: context.drinkName,
+            bagIds: context.bagIds, bagNames: context.bagNames, grinderName: context.grinderName,
+            grind: Int(parameters.grind), motor: Int(parameters.motor), feed: Int(parameters.feed)
+        )
+    }
 }
