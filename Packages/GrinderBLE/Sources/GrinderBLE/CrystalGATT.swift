@@ -6,7 +6,7 @@ public enum CrystalGATT {
 
     public static let serviceUUID = "7fa2d10c-12f3-4b9e-9d77-1a9b65432100"
 
-    public enum Characteristic: Sendable, Hashable {
+    public enum Characteristic: Sendable, Hashable, CaseIterable {
         case motorRPM, feedRPM, bootSign, systemState, servoAngle, targetAngle
 
         public var uuid: String {
