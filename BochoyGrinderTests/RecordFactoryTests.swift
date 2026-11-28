@@ -61,6 +61,25 @@ final class RecordFactoryTests: XCTestCase {
         XCTAssertTrue(record.pending, "物理按钮研磨生成待对账记录（DECISIONS §3）")
     }
 
+    func test_appSession_recordSnapshotsCountdownUsedForSession() {
+        let record = RecordFactory.makeRecord(
+            from: appSummary(), parameters: params, localCountdownSeconds: 14.5, context: context
+        )
+
+        XCTAssertEqual(record.localCountdownSeconds, 14.5)
+    }
+
+    func test_physicalSession_recordDefaultsLocalCountdownToTwelveSeconds() {
+        let summary = SessionSummary(
+            origin: .physicalButton, manuallyStopped: false,
+            startedAt: Date(timeIntervalSince1970: 5_000), endedAt: Date(timeIntervalSince1970: 5_008)
+        )
+
+        let record = RecordFactory.makeRecord(from: summary, parameters: nil, context: .empty)
+
+        XCTAssertEqual(record.localCountdownSeconds, 12)
+    }
+
     // MARK: - 待补（pending）规则：评分/液重/萃取时间/备注任一非空才清除
 
     func test_newRecord_isPending() {

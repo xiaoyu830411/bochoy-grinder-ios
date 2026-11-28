@@ -17,23 +17,22 @@ targets:
     dependencies:
       - package: GrinderBLE
         product: GrinderBLE
-    info:
-      path: BochoyGrinder/Info.plist
-      properties:
-        CFBundleDisplayName: $(PRODUCT_NAME)
-        CFBundleShortVersionString: "0.1"
-        CFBundleVersion: "1"
-        NSBluetoothAlwaysUsageDescription: Connect to and control your Bochoy grinder.
-        UIBluetoothCentralUsageDescription: Connect to and control your Bochoy grinder.
-        UILaunchScreen_Generation: YES
-        UISupportedInterfaceOrientations:
-          - UIInterfaceOrientationPortrait
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.bocai.grinder
         CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: XR8GH765LP
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: $(PRODUCT_NAME)
+        INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: Connect to and control your Bochoy grinder.
+        INFOPLIST_KEY_UIBluetoothCentralUsageDescription: Connect to and control your Bochoy grinder.
+        INFOPLIST_KEY_NSCameraUsageDescription: Camera access is used only to photograph coffee beans. Photos stay on this device.
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UIBackgroundModes: bluetooth-central
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
   BochoyGrinderTests:
     type: bundle.unit-test
     platform: iOS
@@ -49,12 +48,27 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: local.bocai.grinder.tests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "6.0"
+  BochoyGrinderUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: BochoyGrinderUITests
+    dependencies:
+      - target: BochoyGrinder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.bocai.grinder.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
 schemes:
   BochoyGrinder:
     build:
       targets:
         BochoyGrinder: all
         BochoyGrinderTests: [test]
+        BochoyGrinderUITests: [test]
     test:
       targets:
         - BochoyGrinderTests
+        - BochoyGrinderUITests

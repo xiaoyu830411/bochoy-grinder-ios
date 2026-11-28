@@ -90,7 +90,58 @@ final class GrinderControllerTests: XCTestCase {
         let (sut, transport) = await makeSUT()
         try await sut.start()
         let ops = await transport.snapshotOps()
-        XCTAssertEqual(ops, [.write(.bootSign, CrystalGATT.BootCommand.smartStart.rawValue)])
+        XCTAssertEqual(ops, [
+            .read(.systemState),
+            .write(.bootSign, CrystalGATT.BootCommand.smartStart.rawValue)
+        ])
+    }
+
+    func test_start_whenIdle_readsStateThenWritesSmartStart() async throws {
+        let (sut, transport) = await makeSUT {
+            await $0.setReadValues([.systemState: 0])
+        }
+        try await sut.start()
+        let ops = await transport.snapshotOps()
+        XCTAssertEqual(ops, [
+            .read(.systemState),
+            .write(.bootSign, CrystalGATT.BootCommand.smartStart.rawValue)
+        ])
+    }
+
+    func test_start_whenGrinding_doesNotWriteSmartStart() async {
+        let (sut, transport) = await makeSUT {
+            await $0.setReadValues([.systemState: 1])
+        }
+        await XCTAssertThrowsErrorAsync(try await sut.start())
+        let ops = await transport.snapshotOps()
+        XCTAssertEqual(ops, [.read(.systemState)])
+    }
+
+    func test_start_whenStateUnknown_doesNotWriteSmartStart() async {
+        let (sut, transport) = await makeSUT {
+            await $0.setReadValues([.systemState: 2])
+        }
+        await XCTAssertThrowsErrorAsync(try await sut.start())
+        let ops = await transport.snapshotOps()
+        XCTAssertEqual(ops, [.read(.systemState)])
+    }
+
+    func test_start_whenStateUnknown_updatesSnapshotToUnknown() async {
+        let (sut, _) = await makeSUT {
+            await $0.setReadValues([.systemState: 2])
+        }
+        await XCTAssertThrowsErrorAsync(try await sut.start())
+        let snapshot = await sut.snapshot
+        XCTAssertEqual(snapshot.state, .unknown(2))
+    }
+
+    func test_start_whenStateReadFails_doesNotWriteSmartStart() async {
+        let (sut, transport) = await makeSUT {
+            await $0.setReadFailures([.systemState])
+        }
+        await XCTAssertThrowsErrorAsync(try await sut.start())
+        let ops = await transport.snapshotOps()
+        XCTAssertEqual(ops, [.read(.systemState)])
     }
 
     func test_stop_writesBootSign4_notMotorZero() async throws {
@@ -145,12 +196,28 @@ final class GrinderControllerTests: XCTestCase {
         XCTAssertEqual(snapshot.feed, 88)
     }
 
-    func test_initialize_failedStateRead_leavesStateUnknown() async throws {
+    func test_initialize_fails_whenStateReadFails() async {
         let (sut, _) = await makeSUT { await $0.setReadFailures([.systemState]) }
-        try await sut.initialize()
-        let snapshot = await sut.snapshot
-        XCTAssertNil(snapshot.state, "状态读取失败 = 客户端本地 unknown，不是设备空闲（§6.1）")
+        await XCTAssertThrowsErrorAsync(try await sut.initialize())
     }
+
+    func test_initialize_fails_whenStateReadHasNoDecodableValue() async {
+        let sut = GrinderController(transport: InvalidStateTransport())
+        await XCTAssertThrowsErrorAsync(try await sut.initialize())
+    }
+}
+
+/// 仅注入无法解码的 SYS_STATE；其他初始读取仍返回合法的零值。
+private actor InvalidStateTransport: GATTTransport {
+    nonisolated let notifications = AsyncStream<GATTNotification> { _ in }
+
+    func writeWithResponse(_ data: Data, to characteristic: CrystalGATT.Characteristic) async throws {}
+
+    func read(_ characteristic: CrystalGATT.Characteristic) async throws -> Data {
+        characteristic == .systemState ? Data([0x00]) : CrystalCodec.encode(0)
+    }
+
+    func setNotify(_ enabled: Bool, for characteristic: CrystalGATT.Characteristic) async throws {}
 }
 
 /// async 断言辅助：XCTAssertThrowsError 不支持 async 表达式。

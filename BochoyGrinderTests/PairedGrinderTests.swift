@@ -1,5 +1,6 @@
 import XCTest
 import SwiftData
+import GrinderBLE
 @testable import BochoyGrinder
 
 /// M2c 配对登记：连接成功登记的磨豆机去重保存，供设置页管理与解绑。
@@ -31,5 +32,421 @@ final class PairedGrinderTests: XCTestCase {
         model.registerPairedGrinder(id: UUID(), name: "手冲磨")
 
         XCTAssertEqual(try model.context.fetchCount(FetchDescriptor<Grinder>()), 2)
+    }
+
+    func test_appCompletionOnNonselectedGrinder_presentsItsQuickCapture() async throws {
+        var fakes: [UUID: FakeTransport] = [:]
+        model = AppModel(
+            mode: .demo, container: model.container, deviceConnector: { _ in },
+            transportFactory: { id in
+                let fake = FakeTransport()
+                fakes[id] = fake
+                return fake
+            }
+        )
+        let firstID = UUID()
+        let secondID = UUID()
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: firstID, name: "CRYSTAL-A12", rssi: -42), name: "吧台磨"
+        )
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: secondID, name: "CRYSTAL-B07", rssi: -50), name: "手冲磨"
+        )
+        let first = try XCTUnwrap(model.coordinator(for: firstID))
+        let fake = try XCTUnwrap(fakes[firstID])
+        await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await first.send(GrindParameters(grind: 830, motor: 1200, feed: 88))
+        await first.start()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await Task.sleep(for: .milliseconds(100))
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await Task.sleep(for: .milliseconds(150))
+
+        XCTAssertTrue(model.quickCaptureRecord === first.completedRecord)
+    }
+
+    func test_unbindConnectedGrinder_disconnectsWithoutReconnecting() async throws {
+        var fakes: [FakeTransport] = []
+        model = AppModel(
+            mode: .demo, container: model.container, deviceConnector: { _ in },
+            transportFactory: { _ in
+                let fake = FakeTransport()
+                fakes.append(fake)
+                return fake
+            },
+            reconnectDelay: { _ in .milliseconds(10) }
+        )
+        let id = UUID()
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: id, name: "CRYSTAL-A12", rssi: -42), name: "吧台磨"
+        )
+        let grinder = try XCTUnwrap(model.context.fetch(FetchDescriptor<Grinder>()).first)
+
+        model.unpairGrinder(grinder)
+        try await Task.sleep(for: .milliseconds(250))
+
+        XCTAssertFalse(model.isConnected(to: id))
+        XCTAssertEqual(fakes.count, 1)
+        XCTAssertTrue(try model.context.fetch(FetchDescriptor<Grinder>()).isEmpty)
+    }
+
+    func test_exportDiagnostics_includesEventsFromEveryConnectedGrinder() async throws {
+        var fakes: [UUID: FakeTransport] = [:]
+        model = AppModel(
+            mode: .demo, container: model.container, deviceConnector: { _ in },
+            transportFactory: { id in
+                let fake = FakeTransport()
+                fakes[id] = fake
+                return fake
+            }
+        )
+        let firstID = UUID()
+        let secondID = UUID()
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: firstID, name: "CRYSTAL-A12", rssi: -42), name: "吧台磨"
+        )
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: secondID, name: "CRYSTAL-B07", rssi: -50), name: "手冲磨"
+        )
+        for id in [firstID, secondID] {
+            await fakes[id]?.simulateNotification(characteristic: .systemState, value: 1)
+            try await Task.sleep(for: .milliseconds(100))
+            await fakes[id]?.simulateNotification(characteristic: .systemState, value: 0)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+
+        let exported = await model.exportDiagnostics()
+
+        XCTAssertTrue(exported.contains("吧台磨") && exported.contains("手冲磨"))
+    }
+
+    func test_successfulOnboardingPair_registersUserEnteredName() async throws {
+        let id = UUID()
+        model = AppModel(mode: .demo, container: model.container, deviceConnector: { _ in })
+        let device = DiscoveredGrinder(id: id, name: "CRYSTAL-A12", rssi: -42)
+
+        try await model.pairOnboarding(device, name: "厨房磨豆机")
+
+        let grinders = try model.context.fetch(FetchDescriptor<Grinder>())
+        XCTAssertEqual(grinders.map(\.name), ["厨房磨豆机"])
+        XCTAssertEqual(grinders.map(\.id), [id])
+        XCTAssertEqual(model.grinderName, "厨房磨豆机")
+    }
+
+    func test_connectedGrinder_doesNotBlockScanningForAnother() async throws {
+        model = AppModel(
+            mode: .demo, container: model.container, deviceConnector: { _ in },
+            transportFactory: { _ in FakeTransport() }
+        )
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: UUID(), name: "CRYSTAL-A12", rssi: -42), name: "吧台磨"
+        )
+
+        XCTAssertTrue(model.coordinator.isConnected)
+        XCTAssertTrue(model.canStartScan, "已连接一台不能阻止继续配对其他设备")
+    }
+
+    func test_singlePairedGrinder_coldConnectActivatesUnassignedProfile() async throws {
+        let id = UUID()
+        model = AppModel(
+            mode: .demo, container: model.container, deviceConnector: { _ in },
+            transportFactory: { _ in FakeTransport() }
+        )
+        model.registerPairedGrinder(id: id, name: "吧台磨")
+        XCTAssertNil(model.profile.grinderId)
+
+        try await model.connectGrinder(id: id)
+
+        XCTAssertTrue(model.coordinator === model.coordinator(for: id))
+        XCTAssertTrue(model.coordinator.isConnected)
+        XCTAssertEqual(model.grinderName, "吧台磨")
+    }
+
+    func test_connectingSecondDefaultlessProfile_doesNotStealCurrentGrinder() async throws {
+        let firstID = UUID()
+        let secondID = UUID()
+        model = AppModel(
+            mode: .demo, container: model.container, deviceConnector: { _ in },
+            transportFactory: { _ in FakeTransport() }
+        )
+        model.registerPairedGrinder(id: firstID, name: "吧台磨")
+        model.registerPairedGrinder(id: secondID, name: "手冲磨")
+
+        try await model.connectGrinder(id: firstID)
+        let selected = model.coordinator
+        try await model.connectGrinder(id: secondID)
+
+        XCTAssertTrue(model.coordinator === selected)
+        XCTAssertTrue(model.coordinator === model.coordinator(for: firstID))
+    }
+
+    func test_physicalSessionOnNonselectedGrinder_usesThatDevicesName() async throws {
+        var fakes: [UUID: FakeTransport] = [:]
+        model = AppModel(
+            mode: .demo, container: model.container, deviceConnector: { _ in },
+            transportFactory: { id in
+                let fake = FakeTransport()
+                fakes[id] = fake
+                return fake
+            }
+        )
+        let firstID = UUID()
+        let secondID = UUID()
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: firstID, name: "CRYSTAL-A12", rssi: -42), name: "吧台磨"
+        )
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: secondID, name: "CRYSTAL-B07", rssi: -50), name: "手冲磨"
+        )
+
+        await fakes[firstID]?.simulateNotification(characteristic: .systemState, value: 1)
+        try await Task.sleep(for: .milliseconds(150))
+        await fakes[firstID]?.simulateNotification(characteristic: .systemState, value: 0)
+        try await Task.sleep(for: .milliseconds(150))
+
+        let record = try XCTUnwrap(model.context.fetch(FetchDescriptor<GrindRecord>()).first)
+        XCTAssertEqual(record.grinderName, "吧台磨")
+        XCTAssertEqual(record.origin, .physicalSession)
+        XCTAssertNil(record.configId)
+    }
+
+    func test_unexpectedDisconnect_automaticallyReconnectsAndRereadsIdleState() async throws {
+        var fakes: [FakeTransport] = []
+        model = AppModel(
+            mode: .demo, container: model.container, deviceConnector: { _ in },
+            transportFactory: { _ in
+                let fake = FakeTransport()
+                fakes.append(fake)
+                return fake
+            },
+            reconnectDelay: { _ in .milliseconds(10) }
+        )
+        let id = UUID()
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: id, name: "CRYSTAL-A12", rssi: -42), name: "吧台磨"
+        )
+
+        await fakes[0].reset()
+        try await Task.sleep(for: .milliseconds(400))
+
+        XCTAssertEqual(fakes.count, 2, "断线后必须创建新的 transport，不能复用已关闭的通知流")
+        XCTAssertTrue(model.isConnected(to: id))
+        XCTAssertEqual(model.coordinator(for: id)?.systemState, .idle, "重连后重新初始化和读取状态")
+    }
+
+    func test_manualDisconnect_doesNotAutomaticallyReconnect() async throws {
+        var fakes: [FakeTransport] = []
+        model = AppModel(
+            mode: .demo, container: model.container, deviceConnector: { _ in },
+            transportFactory: { _ in
+                let fake = FakeTransport()
+                fakes.append(fake)
+                return fake
+            },
+            reconnectDelay: { _ in .milliseconds(10) }
+        )
+        let id = UUID()
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: id, name: "CRYSTAL-A12", rssi: -42), name: "吧台磨"
+        )
+
+        model.disconnectGrinder(id: id)
+        try await Task.sleep(for: .milliseconds(200))
+
+        XCTAssertFalse(model.isConnected(to: id))
+        XCTAssertEqual(fakes.count, 1)
+    }
+
+    func test_reconnectFailure_retriesWithNextBackoffAttempt() async throws {
+        var fakes: [FakeTransport] = []
+        var connectionCalls = 0
+        var delays: [Int] = []
+        model = AppModel(
+            mode: .demo, container: model.container,
+            deviceConnector: { _ in
+                connectionCalls += 1
+                if connectionCalls == 2 { throw TransportError.disconnected }
+            },
+            transportFactory: { _ in
+                let fake = FakeTransport()
+                fakes.append(fake)
+                return fake
+            },
+            reconnectDelay: { attempt in
+                delays.append(attempt)
+                return .milliseconds(10)
+            }
+        )
+        let id = UUID()
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: id, name: "CRYSTAL-A12", rssi: -42), name: "吧台磨"
+        )
+
+        await fakes[0].reset()
+        try await Task.sleep(for: .milliseconds(500))
+
+        XCTAssertEqual(connectionCalls, 3)
+        XCTAssertEqual(delays, [0, 1])
+        XCTAssertTrue(model.isConnected(to: id))
+    }
+
+    func test_backgroundDisconnect_waitsForForegroundBeforeReconnecting() async throws {
+        var fakes: [FakeTransport] = []
+        model = AppModel(
+            mode: .demo, container: model.container, deviceConnector: { _ in },
+            transportFactory: { _ in
+                let fake = FakeTransport()
+                fakes.append(fake)
+                return fake
+            },
+            reconnectDelay: { _ in .milliseconds(10) }
+        )
+        let id = UUID()
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: id, name: "CRYSTAL-A12", rssi: -42), name: "吧台磨"
+        )
+        model.setForeground(false)
+
+        await fakes[0].reset()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(fakes.count, 1)
+
+        model.setForeground(true)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(fakes.count, 2)
+        XCTAssertTrue(model.isConnected(to: id))
+    }
+
+    func test_connectGrinder_exposesConnectingStateUntilInitializationFinishes() async throws {
+        let id = UUID()
+        model = AppModel(
+            mode: .demo, container: model.container,
+            deviceConnector: { _ in try await Task.sleep(for: .milliseconds(300)) },
+            transportFactory: { _ in FakeTransport() }
+        )
+        model.registerPairedGrinder(id: id, name: "吧台磨")
+
+        let connection = Task { try await model.connectGrinder(id: id) }
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertTrue(model.isConnecting(to: id))
+        try await connection.value
+        XCTAssertFalse(model.isConnecting(to: id))
+    }
+
+    func test_disconnectAndReconnectOneGrinder_doesNotAffectTheOther() async throws {
+        model = AppModel(
+            mode: .demo, container: model.container, deviceConnector: { _ in },
+            transportFactory: { _ in FakeTransport() }
+        )
+        let firstID = UUID()
+        let secondID = UUID()
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: firstID, name: "CRYSTAL-A12", rssi: -42), name: "吧台磨"
+        )
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: secondID, name: "CRYSTAL-B07", rssi: -50), name: "手冲磨"
+        )
+
+        model.disconnectGrinder(id: firstID)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(model.isConnected(to: firstID))
+        XCTAssertTrue(model.isConnected(to: secondID))
+
+        try await model.connectGrinder(id: firstID)
+        XCTAssertTrue(model.isConnected(to: firstID))
+        XCTAssertTrue(model.isConnected(to: secondID))
+    }
+
+    func test_selectProfileWithUnconnectedGrinder_doesNotReuseAnotherConnection() async throws {
+        var firstFake: FakeTransport?
+        model = AppModel(
+            mode: .demo, container: model.container, deviceConnector: { _ in },
+            transportFactory: { _ in
+                let fake = FakeTransport()
+                if firstFake == nil { firstFake = fake }
+                return fake
+            }
+        )
+        let connectedID = UUID()
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: connectedID, name: "CRYSTAL-A12", rssi: -42), name: "吧台磨"
+        )
+        let unconnectedID = UUID()
+        model.registerPairedGrinder(id: unconnectedID, name: "手冲磨")
+        let store = LibraryStore(context: model.context)
+        let drink = store.addDrink(name: "手冲", type: .pourover)
+        let profile = store.addProfile(name: "手冲配置", to: drink)
+        profile.grinderId = unconnectedID
+
+        model.selectProfile(profile, drink: drink)
+        await model.coordinator.send(GrindParameters(grind: 800, motor: 1000, feed: 80))
+
+        XCTAssertFalse(model.coordinator.isConnected)
+        let fake = try XCTUnwrap(firstFake)
+        let ops = await fake.snapshotOps()
+        XCTAssertFalse(ops.contains { if case .write = $0 { true } else { false } })
+    }
+
+    func test_selectProfile_routesSendToItsAssignedGrinder() async throws {
+        model = AppModel(
+            mode: .demo, container: model.container, deviceConnector: { _ in },
+            transportFactory: { _ in FakeTransport() }
+        )
+        let firstID = UUID()
+        let secondID = UUID()
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: firstID, name: "CRYSTAL-A12", rssi: -42), name: "吧台磨"
+        )
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: secondID, name: "CRYSTAL-B07", rssi: -50), name: "手冲磨"
+        )
+        let store = LibraryStore(context: model.context)
+        let drink = store.addDrink(name: "拿铁", type: .espresso)
+        let firstProfile = store.addProfile(name: "吧台配置", to: drink)
+        firstProfile.grinderId = firstID
+        let secondProfile = store.addProfile(name: "手冲配置", to: drink)
+        secondProfile.grinderId = secondID
+
+        model.selectProfile(firstProfile, drink: drink)
+        XCTAssertTrue(model.coordinator === model.coordinator(for: firstID))
+        model.selectProfile(secondProfile, drink: drink)
+        XCTAssertTrue(model.coordinator === model.coordinator(for: secondID))
+    }
+
+    func test_pairingSecondGrinder_keepsBothDevicesConnectedIndependently() async throws {
+        var fakes: [UUID: FakeTransport] = [:]
+        model = AppModel(
+            mode: .demo, container: model.container, deviceConnector: { _ in },
+            transportFactory: { id in
+                let fake = FakeTransport()
+                fakes[id] = fake
+                return fake
+            }
+        )
+        let first = DiscoveredGrinder(id: UUID(), name: "CRYSTAL-A12", rssi: -42)
+        let second = DiscoveredGrinder(id: UUID(), name: "CRYSTAL-B07", rssi: -50)
+
+        try await model.pairOnboarding(first, name: "吧台磨")
+        try await model.pairOnboarding(second, name: "手冲磨")
+
+        XCTAssertTrue(model.isConnected(to: first.id))
+        XCTAssertTrue(model.isConnected(to: second.id))
+        XCTAssertFalse(fakes[first.id] === fakes[second.id], "每台设备必须有独立 transport 和串行写队列")
+    }
+
+    func test_failedOnboardingPair_showsErrorWithoutRegisteringDevice() async {
+        enum Failure: Error { case connection }
+        model = AppModel(mode: .demo, container: model.container, deviceConnector: { _ in
+            throw Failure.connection
+        })
+        let device = DiscoveredGrinder(id: UUID(), name: "CRYSTAL-A12", rssi: -42)
+
+        do {
+            try await model.pairOnboarding(device, name: "厨房磨豆机")
+            XCTFail("连接失败不应完成配对")
+        } catch {}
+
+        XCTAssertEqual(model.connectionError, "error.connect")
+        XCTAssertEqual(try model.context.fetchCount(FetchDescriptor<Grinder>()), 0)
     }
 }

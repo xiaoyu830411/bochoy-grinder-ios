@@ -20,12 +20,19 @@ actor DemoGrinderDevice {
         self.transport = transport
         Task {
             await transport.setOnWrite { [weak self] characteristic, value in
-                Task { await self?.handle(characteristic, value) }
+                await self?.handle(characteristic, value)
             }
         }
     }
 
     private func handle(_ characteristic: CrystalGATT.Characteristic, _ value: UInt16) async {
+        if CommandLine.arguments.contains("-ui-testing-slow-send"), characteristic != .bootSign {
+            try? await Task.sleep(for: .seconds(2))
+        }
+        if CommandLine.arguments.contains("-ui-testing-slow-start"),
+           characteristic == .bootSign, value == 3 {
+            try? await Task.sleep(for: .seconds(2))
+        }
         switch (characteristic, value) {
         case (.targetAngle, _):
             pendingTarget = value
@@ -38,6 +45,9 @@ actor DemoGrinderDevice {
         case (.feedRPM, _):
             feed = value
             await syncRegisters()
+            if CommandLine.arguments.contains("-ui-testing-start-failure") {
+                await transport.setWriteFailures([.bootSign])
+            }
         case (.bootSign, 3):
             sessionEndTask?.cancel()
             await transport.simulateNotification(characteristic: .systemState, value: 1)

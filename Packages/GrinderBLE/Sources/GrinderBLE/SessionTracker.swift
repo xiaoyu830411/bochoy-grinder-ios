@@ -39,15 +39,22 @@ public actor SessionTracker {
 
     private let now: @Sendable () -> Date
     private let transport: GATTTransport
+    private let diagnostics: DiagnosticLog?
     private let broadcaster = Broadcaster<SessionEvent>()
+    private let stateBroadcaster = Broadcaster<GrinderSystemState>()
     private var activeSession: (origin: SessionOrigin, startedAt: Date)?
     private var pendingAppStart = false
     private var manualStopRequested = false
     private var listeningTask: Task<Void, Never>?
 
-    public init(transport: GATTTransport, now: @escaping @Sendable () -> Date = Date.init) {
+    public init(
+        transport: GATTTransport,
+        now: @escaping @Sendable () -> Date = Date.init,
+        diagnostics: DiagnosticLog? = nil
+    ) {
         self.now = now
         self.transport = transport
+        self.diagnostics = diagnostics
     }
 
     /// 开始监听设备通知。调用返回时订阅已建立，之后到达的通知不会丢失
@@ -58,6 +65,8 @@ public actor SessionTracker {
             for await notification in stream {
                 await self.handle(notification)
             }
+            broadcaster.finish()
+            stateBroadcaster.finish()
         }
     }
 
@@ -66,20 +75,31 @@ public actor SessionTracker {
     }
 
     public var events: AsyncStream<SessionEvent> { broadcaster.stream }
+    public var stateEvents: AsyncStream<GrinderSystemState> { stateBroadcaster.stream }
 
-    /// App 刚成功发送启动命令（写响应完成后调用）。
+    /// App 发送启动命令前登记意图；通知可能先于写响应到达。
     public func markAppInitiatedStart() {
         pendingAppStart = true
     }
 
     /// 用户在 App 点击停止。设备回到空闲时完成事件带"手动停止"标记（DECISIONS.md §3）。
+    /// 启动写失败时撤销 App 发起意图，避免下一次物理研磨被误归类。
+    public func cancelAppInitiatedStart() { pendingAppStart = false }
+
     public func markManualStopRequested() {
         manualStopRequested = true
     }
 
-    private func handle(_ notification: GATTNotification) {
+    private func handle(_ notification: GATTNotification) async {
         guard notification.characteristic == .systemState else { return }
-        guard let state = GrinderSystemState(notificationData: notification.data) else { return }
+        guard let state = GrinderSystemState(notificationData: notification.data) else {
+            await diagnostics?.log(
+                .warning, category: "SYS_STATE",
+                message: "Discarded invalid \(notification.data.count)-byte payload"
+            )
+            return
+        }
+        stateBroadcaster.yield(state)
         switch state {
         case .grinding:
             guard activeSession == nil else { return } // 重复快照容忍

@@ -17,6 +17,12 @@ final class SessionTrackerTests: XCTestCase {
         func current() -> [SessionEvent] { events }
     }
 
+    actor StateCollector {
+        private(set) var states: [GrinderSystemState] = []
+        func add(_ state: GrinderSystemState) { states.append(state) }
+        func current() -> [GrinderSystemState] { states }
+    }
+
     private func makeSUT() async -> (SessionTracker, FakeTransport, TestClock, EventCollector) {
         let fake = FakeTransport()
         let clock = TestClock()
@@ -55,6 +61,20 @@ final class SessionTrackerTests: XCTestCase {
                 endedAt: Date(timeIntervalSince1970: 2_000)
             ))
         ])
+    }
+
+    func test_cancelledAppStart_doesNotMisclassifyNextPhysicalSession() async throws {
+        let (tracker, fake, _, collector) = await makeSUT()
+        await tracker.markAppInitiatedStart()
+        await tracker.cancelAppInitiatedStart()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+
+        let events = await collector.current()
+        guard case .sessionStarted(let origin, _)? = events.first else {
+            return XCTFail("应有开始事件")
+        }
+        XCTAssertEqual(origin, .physicalButton)
     }
 
     // MARK: - 物理按钮发起的研磨
@@ -96,12 +116,44 @@ final class SessionTrackerTests: XCTestCase {
 
     // MARK: - 异常与边界
 
+    func test_unknownState_isPublishedSeparatelyWithoutCompletingSession() async throws {
+        let fake = FakeTransport()
+        let tracker = SessionTracker(transport: fake)
+        await tracker.start()
+        let collector = StateCollector()
+        let states = await tracker.stateEvents
+        Task {
+            for await state in states { await collector.add(state) }
+        }
+
+        await fake.simulateNotification(characteristic: .systemState, value: 2)
+        try await settle()
+
+        let received = await collector.current()
+        XCTAssertEqual(received, [.unknown(2)])
+    }
+
     func test_wrongLengthNotification_isDiscarded_noEvents() async throws {
         let (_, fake, _, collector) = await makeSUT()
         await fake.simulateRawNotification(characteristic: .systemState, data: Data([0x01]))
         try await settle()
         let events = await collector.current()
         XCTAssertTrue(events.isEmpty, "错误长度丢弃，不得按 0 处理（§6.3）")
+    }
+
+    func test_wrongLengthNotification_writesDiagnosticWithoutTreatingAsIdle() async throws {
+        let fake = FakeTransport()
+        let diagnostics = DiagnosticLog()
+        let tracker = SessionTracker(transport: fake, diagnostics: diagnostics)
+        await tracker.start()
+
+        await fake.simulateRawNotification(characteristic: .systemState, data: Data([0x01]))
+        try await settle()
+
+        let entries = await diagnostics.entries()
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries.first?.category, "SYS_STATE")
+        XCTAssertEqual(entries.first?.level, .warning)
     }
 
     func test_unknownStateValue_doesNotEndSession() async throws {
@@ -116,6 +168,33 @@ final class SessionTrackerTests: XCTestCase {
         try await settle()
         let finalEvents = await collector.current()
         XCTAssertEqual(finalEvents.count, 2, "真正的 idle 到达后才结束")
+    }
+
+    func test_missingIdleNotification_doesNotInventCompletion() async throws {
+        let (tracker, fake, _, collector) = await makeSUT()
+        await tracker.markAppInitiatedStart()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+
+        let events = await collector.current()
+
+        XCTAssertEqual(events.count, 1)
+    }
+
+    func test_delayedIdle_completesOnlyWhenNotificationArrives() async throws {
+        let (tracker, fake, _, collector) = await makeSUT()
+        await tracker.markAppInitiatedStart()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        let beforeIdle = await collector.current()
+        XCTAssertEqual(beforeIdle.count, 1)
+
+        try await Task.sleep(nanoseconds: 200_000_000)
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+
+        let afterIdle = await collector.current()
+        XCTAssertEqual(afterIdle.count, 2)
     }
 
     func test_duplicateGrindingNotifications_singleStartedEvent() async throws {

@@ -35,6 +35,10 @@ public enum GrinderControllerError: Error, Equatable {
     case invalidValue(UInt16, CrystalGATT.Characteristic)
     /// 必需订阅失败，连接初始化中止（§7.3）。
     case requiredSubscriptionFailed(CrystalGATT.Characteristic)
+    /// 初次 SYS_STATE 读取失败或没有可解码值，连接初始化不得算成功。
+    case systemStateUnavailable
+    /// 启动联锁失败：只有刚刚读取到的已知空闲状态才允许启动。
+    case unsafeStartState(GrinderSystemState?)
     /// 回读值与目标值不一致：未到位，不得解锁启动（DECISIONS.md §4）。
     case notInPlace(characteristic: CrystalGATT.Characteristic, expected: UInt16, actual: UInt16)
 }
@@ -88,9 +92,11 @@ public actor GrinderController {
         for characteristic in CrystalGATT.optionalSubscriptions {
             try? await transport.setNotify(true, for: characteristic)
         }
-        if let data = try? await transport.read(.systemState), let raw = CrystalCodec.decode(data) {
-            snapshot.state = GrinderSystemState(rawValue: raw)
+        let stateData = try await transport.read(.systemState)
+        guard let rawState = CrystalCodec.decode(stateData) else {
+            throw GrinderControllerError.systemStateUnavailable
         }
+        snapshot.state = GrinderSystemState(rawValue: rawState)
         if let data = try? await transport.read(.servoAngle), let value = CrystalCodec.decode(data) {
             snapshot.currentSetting = value
         }
@@ -145,23 +151,38 @@ public actor GrinderController {
             try await transport.writeWithResponse(apply, to: .bootSign)
             try await transport.writeWithResponse(motorData, to: .motorRPM)
             try await transport.writeWithResponse(feedData, to: .feedRPM)
-            let servo = try await transport.read(.servoAngle)
-            guard let actualServo = CrystalCodec.decode(servo), actualServo == grind else {
-                throw GrinderControllerError.notInPlace(
-                    characteristic: .servoAngle, expected: grind, actual: CrystalCodec.decode(servo) ?? 0
-                )
-            }
-            let motorRead = try await transport.read(.motorRPM)
-            guard let actualMotor = CrystalCodec.decode(motorRead), actualMotor == motor else {
-                throw GrinderControllerError.notInPlace(
-                    characteristic: .motorRPM, expected: motor, actual: CrystalCodec.decode(motorRead) ?? 0
-                )
-            }
-            let feedRead = try await transport.read(.feedRPM)
-            guard let actualFeed = CrystalCodec.decode(feedRead), actualFeed == feed else {
-                throw GrinderControllerError.notInPlace(
-                    characteristic: .feedRPM, expected: feed, actual: CrystalCodec.decode(feedRead) ?? 0
-                )
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(3)
+            var lastMismatch: GrinderControllerError?
+            while true {
+                if let lastMismatch {
+                    let remaining = deadline - clock.now
+                    guard remaining > .zero else { throw lastMismatch }
+                    try await Task.sleep(for: min(.milliseconds(300), remaining))
+                    if clock.now >= deadline { throw lastMismatch }
+                }
+
+                let servo = try await transport.read(.servoAngle)
+                let motorRead = try await transport.read(.motorRPM)
+                let feedRead = try await transport.read(.feedRPM)
+                let actualServo = CrystalCodec.decode(servo)
+                let actualMotor = CrystalCodec.decode(motorRead)
+                let actualFeed = CrystalCodec.decode(feedRead)
+                if actualServo == grind, actualMotor == motor, actualFeed == feed { break }
+
+                if actualServo != grind {
+                    lastMismatch = .notInPlace(
+                        characteristic: .servoAngle, expected: grind, actual: actualServo ?? 0
+                    )
+                } else if actualMotor != motor {
+                    lastMismatch = .notInPlace(
+                        characteristic: .motorRPM, expected: motor, actual: actualMotor ?? 0
+                    )
+                } else {
+                    lastMismatch = .notInPlace(
+                        characteristic: .feedRPM, expected: feed, actual: actualFeed ?? 0
+                    )
+                }
             }
         }
         snapshot.currentSetting = grind
@@ -171,10 +192,21 @@ public actor GrinderController {
     }
 
     /// §5.1 启动。首版仅智能启动（ADR 0003）。
-    public func start() async throws {        let data = CrystalCodec.encode(CrystalGATT.BootCommand.smartStart.rawValue)
+    /// 状态读取和启动写入在同一串行单元内；只有读取到已知 idle 才写 BOOT_SIGN=3。
+    public func start() async throws {
+        let data = CrystalCodec.encode(CrystalGATT.BootCommand.smartStart.rawValue)
         let transport = self.transport
-        try await serial {
-            try await transport.writeWithResponse(data, to: .bootSign)
+        let state = try await serial { () throws -> GrinderSystemState? in
+            let stateData = try await transport.read(.systemState)
+            let state = CrystalCodec.decode(stateData).map(GrinderSystemState.init(rawValue:))
+            if state?.isKnownSafeIdle == true {
+                try await transport.writeWithResponse(data, to: .bootSign)
+            }
+            return state
+        }
+        snapshot.state = state
+        guard state?.isKnownSafeIdle == true else {
+            throw GrinderControllerError.unsafeStartState(state)
         }
     }
 

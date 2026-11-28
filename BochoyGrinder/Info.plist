@@ -22,6 +22,14 @@
 	<string>1</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connect to and control your Bochoy grinder.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Camera access is used only to photograph coffee beans. Photos stay on this device.</string>
+	<key>UIApplicationSceneManifest_Generation</key>
+	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-central</string>
+	</array>
 	<key>UIBluetoothCentralUsageDescription</key>
 	<string>Connect to and control your Bochoy grinder.</string>
 	<key>UILaunchScreen_Generation</key>

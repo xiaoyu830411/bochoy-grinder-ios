@@ -14,6 +14,12 @@ enum PersistentStore {
 
     /// App 默认磁盘位置（Application Support）。
     static func makeDefaultContainer() throws -> ModelContainer {
-        try ModelContainer(for: Drink.self, GrindProfile.self, GrindRecord.self, Bean.self, Grinder.self)
+        if CommandLine.arguments.contains("-ui-testing-in-memory") {
+            return try ModelContainer(
+                for: Drink.self, GrindProfile.self, GrindRecord.self, Bean.self, Grinder.self,
+                configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+            )
+        }
+        return try ModelContainer(for: Drink.self, GrindProfile.self, GrindRecord.self, Bean.self, Grinder.self)
     }
 }

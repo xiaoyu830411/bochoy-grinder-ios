@@ -1,7 +1,7 @@
 import SwiftUI
 import SwiftData
 
-/// 对账补记：选择饮品与配置，参数默认取配置快照、可编辑（CONTEXT 对账）。
+/// 对账补记（原型深色弹层）：选择饮品与配置，参数取配置快照、可编辑（CONTEXT 对账）。
 struct ReconcileFormView: View {
 
     @Environment(\.modelContext) private var context
@@ -24,48 +24,57 @@ struct ReconcileFormView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    Picker("record.drink", selection: $drink) {
-                        Text("record.select").tag(Drink?.none)
-                        ForEach(drinks) { drink in
-                            Text(drink.name).tag(Drink?.some(drink))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    Text("record.reconcileNew").font(.system(size: 21, weight: .bold)).padding(.top, 10)
+
+                    VStack(spacing: 12) {
+                        Picker("record.drink", selection: $drink) {
+                            Text("record.select").tag(Drink?.none)
+                            ForEach(drinks) { drink in Text(drink.name).tag(Drink?.some(drink)) }
                         }
-                    }
-                    Picker("record.config", selection: $profile) {
-                        Text("record.select").tag(GrindProfile?.none)
-                        ForEach(profilesForDrink) { profile in
-                            Text(profile.name).tag(GrindProfile?.some(profile))
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(15)
+                        .cardStyle()
+
+                        Picker("record.config", selection: $profile) {
+                            Text("record.select").tag(GrindProfile?.none)
+                            ForEach(profilesForDrink) { profile in Text(profile.name).tag(GrindProfile?.some(profile)) }
                         }
+                        .pickerStyle(.menu)
+                        .disabled(drink == nil)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(15)
+                        .cardStyle()
                     }
-                    .disabled(drink == nil)
-                }
-                Section("params.section") {
-                    Stepper(value: $grind, in: 0...1500) {
-                        HStack { Text("params.grind"); Spacer(); Text("\(grind)") }
+
+                    VStack(spacing: 4) {
+                        Text("params.section").font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity, alignment: .leading)
+                        ReconcileParamRow(title: "params.grind", value: $grind, range: 0...1500)
+                        ReconcileParamRow(title: "params.motor", value: $motor, range: 0...1500)
+                        ReconcileParamRow(title: "params.feed", value: $feed, range: 0...150)
                     }
-                    Stepper(value: $motor, in: 0...1500) {
-                        HStack { Text("params.motor"); Spacer(); Text("\(motor)") }
+                    .disabled(profile == nil)
+
+                    VStack(spacing: 12) {
+                        DatePicker("record.startedAt", selection: $startedAt)
+                        DatePicker("record.endedAt", selection: $endedAt)
                     }
-                    Stepper(value: $feed, in: 0...150) {
-                        HStack { Text("params.feed"); Spacer(); Text("\(feed)") }
-                    }
-                }
-                .disabled(profile == nil)
-                Section {
-                    DatePicker("record.startedAt", selection: $startedAt)
-                    DatePicker("record.endedAt", selection: $endedAt)
-                }
-                Section {
+                    .font(.system(size: 14))
+                    .padding(15)
+                    .cardStyle()
+
                     Button("action.save") { save() }
+                        .buttonStyle(PrimaryButtonStyle())
                         .disabled(profile == nil)
                 }
+                .padding(22)
             }
-            .navigationTitle("record.reconcileNew")
+            .background(Theme.surface.ignoresSafeArea())
+            .foregroundStyle(Theme.ink)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("action.cancel") { dismiss() }
-                }
+                ToolbarItem(placement: .topBarLeading) { Button("action.cancel") { dismiss() } }
             }
             .onChange(of: drink) { _, _ in profile = nil }
             .onChange(of: profile) { _, newProfile in
@@ -75,13 +84,12 @@ struct ReconcileFormView: View {
                 feed = newProfile.feed
             }
         }
+        .prototypeSheet()
     }
 
     private func save() {
         guard let drink, let profile else { return }
-        let beanNames = profile.beanIds.compactMap { id in
-            beans.first(where: { $0.id == id })?.name
-        }
+        let beanNames = profile.beanIds.compactMap { id in beans.first(where: { $0.id == id })?.name }
         let context = RecordFactory.ConfigContext(
             configId: profile.id, configName: profile.name, drinkName: drink.name,
             bagIds: profile.beanIds, bagNames: beanNames, grinderName: nil,
@@ -89,13 +97,32 @@ struct ReconcileFormView: View {
         )
         let record = RecordFactory.makeManualRecord(
             context: context,
-            parameters: GrindParameters(
-                grind: UInt16(grind), motor: UInt16(motor), feed: UInt16(feed)
-            ),
+            parameters: GrindParameters(grind: UInt16(grind), motor: UInt16(motor), feed: UInt16(feed)),
             startedAt: startedAt, endedAt: endedAt
         )
         self.context.insert(record)
         try? self.context.save()
         dismiss()
+    }
+}
+
+private struct ReconcileParamRow: View {
+    let title: LocalizedStringKey
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+
+    var body: some View {
+        HStack {
+            Text(title).font(.system(size: 14)).foregroundStyle(Theme.muted)
+            Spacer()
+            Button { if value > range.lowerBound { value -= 1 } } label: {
+                Image(systemName: "minus").frame(width: 40, height: 40)
+            }
+            Text("\(value)").font(.system(size: 24, weight: .semibold)).frame(width: 76)
+            Button { if value < range.upperBound { value += 1 } } label: {
+                Image(systemName: "plus").frame(width: 40, height: 40)
+            }
+        }
+        .foregroundStyle(Theme.accentDark)
     }
 }

@@ -43,6 +43,7 @@ final class GATTRequestRouter: @unchecked Sendable {
                 continuation.resume(throwing: error)
                 return
             }
+            scheduleTimeout(for: characteristic, slot: .write)
             perform()
         }
     }
@@ -56,6 +57,7 @@ final class GATTRequestRouter: @unchecked Sendable {
                 continuation.resume(throwing: error)
                 return
             }
+            scheduleTimeout(for: characteristic, slot: .read)
             perform()
         }
     }
@@ -70,6 +72,32 @@ final class GATTRequestRouter: @unchecked Sendable {
                 return
             }
             perform()
+        }
+    }
+
+    private func scheduleTimeout(for characteristic: CrystalGATT.Characteristic, slot: Slot) {
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            self?.timeout(characteristic, slot: slot)
+        }
+    }
+
+    private func timeout(_ characteristic: CrystalGATT.Characteristic, slot: Slot) {
+        lock.lock()
+        guard closedError == nil else { lock.unlock(); return }
+        switch slot {
+        case .write:
+            let continuation = pending[characteristic]?.write
+            pending[characteristic]?.write = nil
+            lock.unlock()
+            continuation?.resume(throwing: TransportError.timeout)
+        case .read:
+            let continuation = pending[characteristic]?.read
+            pending[characteristic]?.read = nil
+            lock.unlock()
+            continuation?.resume(throwing: TransportError.timeout)
+        case .notify:
+            lock.unlock()
         }
     }
 

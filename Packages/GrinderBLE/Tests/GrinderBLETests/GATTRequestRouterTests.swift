@@ -127,6 +127,42 @@ final class GATTRequestRouterTests: XCTestCase {
         XCTAssertEqual(received.withLock { $0 }, 0, "断链后不得再发布通知（§7）")
     }
 
+    func test_readWithoutCallback_failsWithTimeoutWithinFiveSeconds() async {
+        let router = makeRouter()
+        let observed = OSAllocatedUnfairLock<TransportError?>(initialState: nil)
+        let task = Task {
+            do {
+                _ = try await router.waitRead(for: .systemState) {}
+            } catch let error as TransportError {
+                observed.withLock { $0 = error }
+            } catch {
+                XCTFail("错误类型不符：\(error)")
+            }
+        }
+        try? await Task.sleep(nanoseconds: 5_500_000_000)
+        XCTAssertEqual(observed.withLock { $0 }, .timeout, "无响应读取必须在5秒内失败")
+        router.close(TransportError.disconnected)
+        await task.value
+    }
+
+    func test_writeWithoutCallback_failsWithTimeoutWithinFiveSeconds() async {
+        let router = makeRouter()
+        let observed = OSAllocatedUnfairLock<TransportError?>(initialState: nil)
+        let task = Task {
+            do {
+                try await router.waitWrite(for: .bootSign) {}
+            } catch let error as TransportError {
+                observed.withLock { $0 = error }
+            } catch {
+                XCTFail("错误类型不符：\(error)")
+            }
+        }
+        try? await Task.sleep(nanoseconds: 5_500_000_000)
+        XCTAssertEqual(observed.withLock { $0 }, .timeout, "无响应写入必须在5秒内失败")
+        router.close(TransportError.disconnected)
+        await task.value
+    }
+
     private func waitForPending(_ count: Int, in router: GATTRequestRouter) async -> Bool {
         for _ in 0..<10_000 {
             if router.pendingCount >= count { return true }

@@ -33,6 +33,28 @@ final class PersistenceStoreTests: XCTestCase {
         XCTAssertEqual(drinks.first?.name, "Dirty")
     }
 
+    func test_completedGrindRecord_snapshotSurvivesAcrossContainerInstances() throws {
+        let first = try PersistentStore.makeContainer(at: storeURL)
+        let context = ModelContext(first)
+        let record = GrindRecord(
+            origin: .appSession, manuallyStopped: false,
+            startedAt: Date(timeIntervalSince1970: 1_000), endedAt: Date(timeIntervalSince1970: 1_020),
+            configId: UUID(), configName: "拿铁标准", drinkName: "拿铁",
+            bagIds: [], bagNames: [], grinderName: "吧台磨",
+            grind: 830, motor: 1200, feed: 88, localCountdownSeconds: 12
+        )
+        record.pending = false
+        context.insert(record)
+        try context.save()
+
+        let second = try PersistentStore.makeContainer(at: storeURL)
+        let restored = try XCTUnwrap(ModelContext(second).fetch(FetchDescriptor<GrindRecord>()).first)
+
+        XCTAssertEqual(restored.grind, 830)
+        XCTAssertEqual(restored.grinderName, "吧台磨")
+        XCTAssertFalse(restored.pending)
+    }
+
     func test_containersAtDifferentURLs_areIsolated() throws {
         let other = try PersistentStore.makeContainer(
             at: tempDirectory.appendingPathComponent("other.store")

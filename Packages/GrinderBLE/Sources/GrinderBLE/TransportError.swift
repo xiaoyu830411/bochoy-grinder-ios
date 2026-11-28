@@ -9,4 +9,5 @@ public enum TransportError: Error, Equatable, Sendable {
     case notConnected
     case disconnected
     case duplicateRequest
+    case timeout
 }

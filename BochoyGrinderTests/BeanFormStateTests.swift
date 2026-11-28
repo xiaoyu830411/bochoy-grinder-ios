@@ -1,8 +1,9 @@
 import XCTest
 import SwiftData
+import UIKit
 @testable import BochoyGrinder
 
-/// M2c 豆子表单：名称必填、保存即落库、连续添加（保存后清空表单、弹层保持打开）。
+/// M2c 豆子表单：名称必填、保存即落库，成功后清空草稿并关闭表单。
 @MainActor
 final class BeanFormStateTests: XCTestCase {
 
@@ -40,15 +41,47 @@ final class BeanFormStateTests: XCTestCase {
         XCTAssertNil(form.save(using: store))
     }
 
-    func test_save_clearsDraftAndKeepsSheetOpen_forContinuousAdding() {
+    func test_save_clearsDraftAndClosesSheet() {
         form.isPresented = true
         form.draftName = "瑰夏"
         form.draftRoaster = "某烘焙商"
         _ = form.save(using: store)
 
-        XCTAssertEqual(form.draftName, "", "保存后清空表单（DECISIONS §3 连续添加）")
+        XCTAssertEqual(form.draftName, "")
         XCTAssertEqual(form.draftRoaster, "")
-        XCTAssertTrue(form.isPresented, "弹层保持打开，可继续添加下一款")
+        XCTAssertFalse(form.isPresented, "保存成功后关闭表单并返回豆子列表")
+    }
+
+    func test_save_withPhoto_persistsLocalPhoto() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        form.draftName = "瑰夏"
+        form.draftPhotoData = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }.pngData()
+
+        let bean = try XCTUnwrap(form.save(using: store, photoDirectory: directory))
+
+        let path = try XCTUnwrap(bean.photoPath)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent(path).path))
+    }
+
+    func test_save_clearsPhotoDraft() throws {
+        form.draftName = "瑰夏"
+        form.draftPhotoData = Data([0x01])
+
+        _ = form.save(using: store)
+
+        XCTAssertNil(form.draftPhotoData)
+    }
+
+    func test_dismiss_clearsPhotoDraft() {
+        form.draftPhotoData = Data([0x01])
+
+        form.dismiss()
+
+        XCTAssertNil(form.draftPhotoData)
     }
 
     func test_dismiss_resetsDraftAndCloses() {

@@ -59,4 +59,127 @@ final class GrindProfileEditStateTests: XCTestCase {
         XCTAssertEqual(sut.editingDose, 18)
         XCTAssertFalse(sut.isDirty)
     }
+
+    func test_save_doseAboveMaximum_clampsToOneHundredGrams() {
+        let sut = makeSUT()
+        sut.editingDose = 101
+
+        sut.save()
+
+        XCTAssertEqual(sut.savedDose, 100)
+    }
+
+    func test_save_doseBelowMinimum_clampsToOneGram() {
+        let sut = makeSUT()
+        sut.editingDose = 0.5
+
+        sut.save()
+
+        XCTAssertEqual(sut.savedDose, 1)
+    }
+}
+
+final class LocalCountdownEditStateTests: XCTestCase {
+
+    private func makeSUT() -> GrindProfileEditState {
+        GrindProfileEditState(
+            savedParameters: GrindParameters(grind: 830, motor: 1200, feed: 88),
+            savedDose: 18, savedCountdownSeconds: 12
+        )
+    }
+
+    func test_editingCountdown_makesDirty() {
+        let sut = makeSUT()
+
+        sut.editingCountdownSeconds = 15
+
+        XCTAssertTrue(sut.isDirty)
+    }
+
+    func test_countdownToUse_returnsEditingValueWithoutSaving() {
+        let sut = makeSUT()
+        sut.editingCountdownSeconds = 15
+
+        XCTAssertEqual(sut.countdownSecondsToUse, 15)
+        XCTAssertEqual(sut.savedCountdownSeconds, 12, "使用当前倒计时不得隐式保存")
+    }
+
+    func test_save_persistsCountdownAndClearsDirty() {
+        let sut = makeSUT()
+        sut.editingCountdownSeconds = 15
+
+        sut.save()
+
+        XCTAssertEqual(sut.savedCountdownSeconds, 15)
+        XCTAssertFalse(sut.isDirty)
+    }
+
+    func test_discardChanges_restoresSavedCountdown() {
+        let sut = makeSUT()
+        sut.editingCountdownSeconds = 15
+
+        sut.discardChanges()
+
+        XCTAssertEqual(sut.editingCountdownSeconds, 12)
+    }
+}
+
+final class LocalCountdownTests: XCTestCase {
+
+    func test_handPourDrink_defaultsToFifteenSeconds() {
+        XCTAssertEqual(LocalCountdown.defaultDuration(forDrinkName: "周末手冲"), 15)
+    }
+
+    func test_otherDrink_defaultsToTwelveSeconds() {
+        XCTAssertEqual(LocalCountdown.defaultDuration(forDrinkName: "拿铁"), 12)
+    }
+
+    func test_physicalSessionWithoutDrink_defaultsToTwelveSeconds() {
+        XCTAssertEqual(LocalCountdown.defaultDuration(forDrinkName: nil), 12)
+    }
+
+    func test_duration_roundsToNearestHalfSecond() {
+        XCTAssertEqual(LocalCountdown.normalizedDuration(12.26), 12.5)
+    }
+
+    func test_duration_clampsToOneSecondMinimum() {
+        XCTAssertEqual(LocalCountdown.normalizedDuration(0), 1)
+    }
+
+    func test_duration_clampsToSixtySecondMaximum() {
+        XCTAssertEqual(LocalCountdown.normalizedDuration(90), 60)
+    }
+
+    func test_remaining_usesWallClockElapsedTime() {
+        let startedAt = Date(timeIntervalSince1970: 100)
+
+        let remaining = LocalCountdown.remaining(
+            duration: 12, startedAt: startedAt,
+            at: startedAt.addingTimeInterval(4.5)
+        )
+
+        XCTAssertEqual(remaining, 7.5, accuracy: 0.001)
+    }
+
+    func test_remaining_afterDuration_staysAtZero() {
+        let startedAt = Date(timeIntervalSince1970: 100)
+
+        let remaining = LocalCountdown.remaining(
+            duration: 12, startedAt: startedAt,
+            at: startedAt.addingTimeInterval(20)
+        )
+
+        XCTAssertEqual(remaining, 0)
+    }
+
+    func test_progress_atHalfDuration_isHalf() {
+        let startedAt = Date(timeIntervalSince1970: 100)
+
+        let progress = LocalCountdown.progress(
+            duration: 12, startedAt: startedAt,
+            at: startedAt.addingTimeInterval(6)
+        )
+
+        XCTAssertEqual(progress, 0.5, accuracy: 0.001)
+    }
 }

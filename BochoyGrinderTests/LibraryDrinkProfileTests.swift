@@ -2,7 +2,7 @@ import XCTest
 import SwiftData
 @testable import BochoyGrinder
 
-/// M2b 饮品/配置/磨豆机：显式类型、默认参数建议、多豆关联、级联删除与快照保留。
+/// M2b 饮品/配置/磨豆机：名称、统一默认参数、多豆关联、级联删除与快照保留。
 final class LibraryDrinkProfileTests: XCTestCase {
 
     private var container: ModelContainer!
@@ -16,6 +16,65 @@ final class LibraryDrinkProfileTests: XCTestCase {
         )
         context = ModelContext(container)
         store = LibraryStore(context: context)
+    }
+
+    func test_renameDrink_updatesNameWithoutChangingIdentity() {
+        let drink = store.addDrink(name: "拿铁", type: .espresso)
+        let originalID = drink.id
+
+        store.renameDrink(drink, to: "燕麦拿铁")
+
+        XCTAssertEqual(drink.name, "燕麦拿铁")
+        XCTAssertEqual(drink.id, originalID)
+    }
+
+    func test_moveDrinks_persistsNewSortOrder() {
+        let first = store.addDrink(name: "拿铁", type: .espresso)
+        let second = store.addDrink(name: "手冲", type: .pourover)
+        let third = store.addDrink(name: "冷萃", type: .coldBrew)
+
+        store.moveDrinks([first, second, third], fromOffsets: IndexSet(integer: 2), toOffset: 0)
+
+        let ordered = [first, second, third].sorted { $0.sortOrder < $1.sortOrder }
+        XCTAssertEqual(ordered.map(\.id), [third.id, first.id, second.id])
+        XCTAssertEqual(ordered.map(\.sortOrder), [0, 1, 2])
+    }
+
+    func test_applyDrinkOrder_persistsDirectDragResult() {
+        let first = store.addDrink(name: "拿铁", type: .espresso)
+        let second = store.addDrink(name: "手冲", type: .pourover)
+        let third = store.addDrink(name: "冷萃", type: .coldBrew)
+
+        store.applyDrinkOrder([first, second, third], orderedIDs: [second.id, third.id, first.id])
+
+        XCTAssertEqual([first, second, third].sorted { $0.sortOrder < $1.sortOrder }.map(\.id), [second.id, third.id, first.id])
+    }
+
+    func test_renameDrink_preservesCompatibilityType() {
+        let drink = store.addDrink(name: "拿铁", type: .pourover)
+
+        store.renameDrink(drink, to: "冰滴")
+
+        XCTAssertEqual(drink.type, .pourover)
+    }
+
+    func test_drinkNameExists_trimsInputBeforeComparison() {
+        _ = store.addDrink(name: "拿铁", type: .espresso)
+
+        XCTAssertTrue(store.drinkNameExists("  拿铁 \n"))
+    }
+
+    func test_drinkNameExists_whenEditingSameDrink_allowsOriginalName() {
+        let drink = store.addDrink(name: "拿铁", type: .espresso)
+
+        XCTAssertFalse(store.drinkNameExists("拿铁", excluding: drink.id))
+    }
+
+    func test_drinkNameExists_whenEditingDifferentDrink_rejectsExistingName() {
+        _ = store.addDrink(name: "拿铁", type: .espresso)
+        let americano = store.addDrink(name: "美式", type: .espresso)
+
+        XCTAssertTrue(store.drinkNameExists("拿铁", excluding: americano.id))
     }
 
     func test_addDrink_explicitTypeAndIncreasingSortOrder() throws {
@@ -37,6 +96,70 @@ final class LibraryDrinkProfileTests: XCTestCase {
         XCTAssertEqual(profile.feed, 88)
         XCTAssertEqual(profile.dose, 18)
         XCTAssertTrue(profile.beanIds.isEmpty)
+    }
+
+    func test_addProfile_defaultParametersAreIndependentOfCompatibilityType() {
+        let espresso = store.addDrink(name: "拿铁", type: .espresso)
+        let pourover = store.addDrink(name: "手冲", type: .pourover)
+
+        let first = store.addProfile(name: "标准", to: espresso)
+        let second = store.addProfile(name: "标准", to: pourover)
+
+        XCTAssertEqual(
+            [first.grind, first.motor, first.feed],
+            [second.grind, second.motor, second.feed]
+        )
+        XCTAssertEqual(first.dose, second.dose)
+    }
+
+    func test_addProfile_handPourDrink_defaultsLocalCountdownToFifteenSeconds() {
+        let drink = store.addDrink(name: "周末手冲", type: .espresso)
+
+        let profile = store.addProfile(name: "标准", to: drink)
+
+        XCTAssertEqual(profile.localCountdownSeconds, 15)
+    }
+
+    func test_addProfile_otherDrink_defaultsLocalCountdownToTwelveSeconds() {
+        let drink = store.addDrink(name: "拿铁", type: .espresso)
+
+        let profile = store.addProfile(name: "标准", to: drink)
+
+        XCTAssertEqual(profile.localCountdownSeconds, 12)
+    }
+
+    func test_addProfileFromWizard_savesCompleteDraft() {
+        let drink = store.addDrink(name: "拿铁", type: .espresso)
+        let bean = store.addBean(name: "瑰夏", roaster: "")
+        let grinder = store.addGrinder(id: UUID(), name: "吧台磨")
+        let draft = NewProfileDraft(
+            name: "浓郁版", beanIDs: [bean.id], grinderID: grinder.id, dose: 19.5,
+            parameters: GrindParameters(grind: 760, motor: 1100, feed: 76),
+            countdownSeconds: 14.5
+        )
+
+        let profile = store.addProfile(draft, to: drink)
+
+        XCTAssertEqual(profile.name, "浓郁版")
+        XCTAssertEqual(profile.beanIds, [bean.id])
+        XCTAssertEqual(profile.grinderId, grinder.id)
+        XCTAssertEqual(profile.dose, 19.5)
+        XCTAssertEqual(profile.grind, 760)
+        XCTAssertEqual(profile.motor, 1100)
+        XCTAssertEqual(profile.feed, 76)
+        XCTAssertEqual(profile.localCountdownSeconds, 14.5)
+    }
+
+    func test_addProfileFromWizard_clampsReferenceDoseToPrototypeMaximum() {
+        let drink = store.addDrink(name: "拿铁", type: .espresso)
+        let draft = NewProfileDraft(
+            name: "浓郁版", beanIDs: [], grinderID: nil, dose: 101,
+            parameters: GrindParameters(grind: 760, motor: 1100, feed: 76)
+        )
+
+        let profile = store.addProfile(draft, to: drink)
+
+        XCTAssertEqual(profile.dose, 100)
     }
 
     func test_linkBean_noDuplicates_orderPreserved() {
@@ -102,6 +225,16 @@ final class LibraryDrinkProfileTests: XCTestCase {
         store.deleteProfile(profile)
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<GrindProfile>()), 0)
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<GrindRecord>()), 1)
+    }
+
+    func test_renameGrinder_trimsAndPersistsOnlyTheName() {
+        let id = UUID()
+        let grinder = store.addGrinder(id: id, name: "吧台磨")
+
+        store.renameGrinder(grinder, to: "  手冲磨  ")
+
+        XCTAssertEqual(grinder.id, id)
+        XCTAssertEqual(grinder.name, "手冲磨")
     }
 
     func test_deleteGrinder_unbindsButKeepsRecordSnapshot() throws {

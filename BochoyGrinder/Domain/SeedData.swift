@@ -5,6 +5,17 @@ import SwiftData
 /// 幂等：已有用户数据时绝不插入默认值；饮品缺配置时只为该饮品补一个默认配置。
 enum SeedData {
 
+    /// 真实模式只读取现有用户数据，不写入示例或自动补配置。
+    static func selectCurrent(in context: ModelContext) throws -> (Drink, GrindProfile)? {
+        let drinks = try context.fetch(FetchDescriptor<Drink>(sortBy: [SortDescriptor(\.sortOrder)]))
+        let profiles = try context.fetch(FetchDescriptor<GrindProfile>())
+        guard let drink = drinks.first else { return nil }
+        guard let profile = profiles.first(where: { $0.drinkId == drink.id }) ?? profiles.first else {
+            return nil
+        }
+        return (drink, profile)
+    }
+
     @discardableResult
     static func ensureSeeded(in context: ModelContext) throws -> (Drink, GrindProfile) {
         let drinks = try context.fetch(FetchDescriptor<Drink>(

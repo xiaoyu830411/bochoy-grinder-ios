@@ -33,6 +33,38 @@
         }
       }
     },
+    "action.start": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Grinding"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动研磨"
+          }
+        }
+      }
+    },
+    "action.continue": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "继续"
+          }
+        }
+      }
+    },
     "action.delete": {
       "localizations": {
         "en": {
@@ -45,6 +77,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除"
+          }
+        }
+      }
+    },
+    "action.edit": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑"
+          }
+        }
+      }
+    },
+    "action.disconnect": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnect"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "断开"
           }
         }
       }
@@ -70,13 +134,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Finished"
+            "value": "Finish"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已喝完"
+            "value": "喝完"
           }
         }
       }
@@ -109,6 +173,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新激活"
+          }
+        }
+      }
+    },
+    "action.retry": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重试"
           }
         }
       }
@@ -182,15 +262,21 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slide to Start"
+            "value": "Slide right to start grinding"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "滑动启动"
+            "value": "向右滑动开始研磨"
           }
         }
+      }
+    },
+    "action.slideWaiting": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Wait for the grinder to be ready" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "等待磨豆机就绪" } }
       }
     },
     "action.stop": {
@@ -241,18 +327,82 @@
         }
       }
     },
-    "beans.continuous.hint": {
+    "action.unlink": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save keeps this sheet open so you can add several bags in a row."
+            "value": "Unlink"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "保存后弹层保持打开，可连续添加多款。"
+            "value": "解除关联"
+          }
+        }
+      }
+    },
+    "app.brand": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bochoy Grinder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "菠菜研磨"
+          }
+        }
+      }
+    },
+    "brand.connected": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grinder Connected"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "磨豆机已连接"
+          }
+        }
+      }
+    },
+    "brand.disconnected": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grinder Not Connected"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "磨豆机未连接"
+          }
+        }
+      }
+    },
+    "beans.delete.named %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除%@"
           }
         }
       }
@@ -289,6 +439,22 @@
         }
       }
     },
+    "beans.edit": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Bean"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑豆子"
+          }
+        }
+      }
+    },
     "beans.empty": {
       "localizations": {
         "en": {
@@ -301,6 +467,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "还没有豆子，点右上角 + 添加第一款。"
+          }
+        }
+      }
+    },
+    "beans.empty.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No beans yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有豆子"
+          }
+        }
+      }
+    },
+    "beans.favorite": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Favorite"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "喜欢"
           }
         }
       }
@@ -321,6 +519,86 @@
         }
       }
     },
+    "beans.heading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Which beans today?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "想喝哪种豆子？"
+          }
+        }
+      }
+    },
+    "beans.hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pull down to search. Long-press a card to manage."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下拉搜索，长按卡片管理。"
+          }
+        }
+      }
+    },
+    "beans.linkProfile": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link Grind Profile"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关联研磨配置"
+          }
+        }
+      }
+    },
+    "beans.form.description": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save once, then link this bean to any grind profile. Each profile can use multiple beans."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存后可在研磨配置中关联，每份配置可关联多款豆子"
+          }
+        }
+      }
+    },
+    "beans.name.field": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bean name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "豆名"
+          }
+        }
+      }
+    },
     "beans.name.placeholder": {
       "localizations": {
         "en": {
@@ -333,6 +611,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "豆子名称"
+          }
+        }
+      }
+    },
+    "beans.noProfiles": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose an existing grind profile. You cannot create one here."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从已有研磨配置中选择，不能在这里新建配置。"
+          }
+        }
+      }
+    },
+    "beans.noProfiles.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No linked profiles yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有关联配置"
           }
         }
       }
@@ -353,6 +663,38 @@
         }
       }
     },
+    "beans.noResults": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try another name or roaster."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "换个豆名或烘焙商试试。"
+          }
+        }
+      }
+    },
+    "beans.noResults.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching beans"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的豆子"
+          }
+        }
+      }
+    },
     "beans.noRoaster": {
       "localizations": {
         "en": {
@@ -369,6 +711,198 @@
         }
       }
     },
+    "beans.overall.hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How did this bag taste?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这包豆子的味道怎么样？"
+          }
+        }
+      }
+    },
+    "beans.overall": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overall Rating"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整体评分"
+          }
+        }
+      }
+    },
+    "beans.profileCount %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld profiles"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 份配置"
+          }
+        }
+      }
+    },
+    "beans.rate": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rate"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "评分"
+          }
+        }
+      }
+    },
+    "beans.photo.add": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take or upload a photo (optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拍照或上传照片（可选）"
+          }
+        }
+      }
+    },
+    "beans.photo.camera": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take Photo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拍照"
+          }
+        }
+      }
+    },
+    "beans.photo.library": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose from Photo Library"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从照片图库选择"
+          }
+        }
+      }
+    },
+    "beans.photo.preview": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bean photo preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "豆子照片预览"
+          }
+        }
+      }
+    },
+    "beans.profiles": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grind Profiles"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "研磨配置"
+          }
+        }
+      }
+    },
+    "beans.rating": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bean Rating"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "豆子评分"
+          }
+        }
+      }
+    },
+    "beans.rating.save": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Rating"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存评价"
+          }
+        }
+      }
+    },
+    "beans.roaster.field": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Roaster (optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "烘焙商（选填）"
+          }
+        }
+      }
+    },
     "beans.roaster.placeholder": {
       "localizations": {
         "en": {
@@ -381,6 +915,166 @@
           "stringUnit": {
             "state": "translated",
             "value": "烘焙商（可选）"
+          }
+        }
+      }
+    },
+    "beans.used.hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When enabled, new grind profiles hide this bean by default"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启后，新建研磨配置默认隐藏这款豆子"
+          }
+        }
+      }
+    },
+    "beans.used.label": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bean used up"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "豆子已用完"
+          }
+        }
+      }
+    },
+    "beans.save": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Bean"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存豆子"
+          }
+        }
+      }
+    },
+    "beans.saveChanges": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Changes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存修改"
+          }
+        }
+      }
+    },
+    "beans.search.close": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Search"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭搜索"
+          }
+        }
+      }
+    },
+    "beans.search.placeholder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search beans or drink names"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索豆子或饮品名"
+          }
+        }
+      }
+    },
+    "beans.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your coffee bags"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的咖啡豆"
+          }
+        }
+      }
+    },
+    "beans.taste": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taste"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "口感评价"
+          }
+        }
+      }
+    },
+    "beans.taste.hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 light · 5 strong"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 轻 · 5 强"
+          }
+        }
+      }
+    },
+    "beans.unfavorite": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Favorited"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已喜欢"
           }
         }
       }
@@ -417,6 +1111,22 @@
         }
       }
     },
+    "capture.editable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Editable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "都可以修改"
+          }
+        }
+      }
+    },
     "capture.groundWeight": {
       "localizations": {
         "en": {
@@ -445,6 +1155,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "湿度 (%)"
+          }
+        }
+      }
+    },
+    "capture.save": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Capture"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存补录"
           }
         }
       }
@@ -497,82 +1223,50 @@
         }
       }
     },
-    "drink.type.coldBrew": {
+    "drinks.delete.confirm %lld": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cold Brew"
+            "value": "Delete Drink and %lld Profile(s)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "冷萃"
+            "value": "删除饮品及 %lld 份配置"
           }
         }
       }
     },
-    "drink.type.espresso": {
+    "drinks.delete.confirm.zero": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Espresso"
+            "value": "Delete Drink"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "意式"
+            "value": "删除饮品"
           }
         }
       }
     },
-    "drink.type.other": {
+    "drinks.delete.message %lld": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Other"
+            "value": "%lld grind profile(s) will also be deleted. Beans and existing records will be kept."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "其他"
-          }
-        }
-      }
-    },
-    "drink.type.pourover": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pour-over"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "手冲"
-          }
-        }
-      }
-    },
-    "drinks.delete.message": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Its grind profiles will be deleted too. Records keep their snapshots."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "其下配置将一并删除，历史记录的快照会保留。"
+            "value": "将同时删除 %lld 份研磨配置，豆子和已有研磨记录会保留。"
           }
         }
       }
@@ -582,13 +1276,45 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete this drink?"
+            "value": "Delete Drink?"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "删除这款饮品？"
+            "value": "删除饮品？"
+          }
+        }
+      }
+    },
+    "drinks.edit": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Drink"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑饮品"
+          }
+        }
+      }
+    },
+    "drinks.edit.heading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename your drink"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修改饮品名称"
           }
         }
       }
@@ -598,13 +1324,93 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No drinks yet. Tap + to create one."
+            "value": "Tap + above to make your first cup."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "还没有饮品，点右上角 + 新建。"
+            "value": "点击上方 +，从第一杯开始。"
+          }
+        }
+      }
+    },
+    "drinks.empty.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No drinks yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有饮品"
+          }
+        }
+      }
+    },
+    "drinks.form.description": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drinks organize grind profiles, such as espresso, latte, or pour-over."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "饮品用于整理研磨配置，例如浓缩、拿铁或手冲。"
+          }
+        }
+      }
+    },
+    "drinks.name.heading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name your drink"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "给饮品起个名字"
+          }
+        }
+      }
+    },
+    "drinks.name.exists": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drink already exists"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已经存在饮品"
+          }
+        }
+      }
+    },
+    "drinks.name.label": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drink Name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "饮品名"
           }
         }
       }
@@ -614,13 +1420,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Drink name"
+            "value": "Enter a drink name"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "饮品名称"
+            "value": "输入饮品名称"
           }
         }
       }
@@ -641,18 +1447,78 @@
         }
       }
     },
-    "drinks.type": {
+    "drinks.profileCount %lld": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Type"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld grind profile"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld grind profiles"
+                }
+              }
+            }
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "类型"
+            "value": "%lld 份研磨配置"
+          }
+        }
+      }
+    },
+    "drinks.unnamed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unnamed Drink"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未命名饮品"
+          }
+        }
+      }
+    },
+    "drinks.save": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Drink"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存饮品"
+          }
+        }
+      }
+    },
+    "drinks.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your drinks and grind profiles"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的饮品与研磨配置"
           }
         }
       }
@@ -689,6 +1555,22 @@
         }
       }
     },
+    "error.start.message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t start the grinder. Check its state and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法启动磨豆机，请检查设备状态后重试。"
+          }
+        }
+      }
+    },
     "error.title": {
       "localizations": {
         "en": {
@@ -701,6 +1583,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "发送失败"
+          }
+        }
+      }
+    },
+    "grinder.edit": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Grinder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑磨豆机"
+          }
+        }
+      }
+    },
+    "grinder.name.field": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grinder name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "磨豆机名字"
+          }
+        }
+      }
+    },
+    "grinder.save": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Grinder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存磨豆机"
           }
         }
       }
@@ -721,6 +1651,38 @@
         }
       }
     },
+    "home.heading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Which cup today?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "想喝哪一杯？"
+          }
+        }
+      }
+    },
+    "home.hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Long-press and drag to reorder. Swipe left to edit or delete."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "长按拖动排序，左滑编辑或删除。"
+          }
+        }
+      }
+    },
     "params.dose": {
       "localizations": {
         "en": {
@@ -733,6 +1695,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "参考豆重"
+          }
+        }
+      }
+    },
+    "params.dose.saved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved with this profile"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "随配置保存"
           }
         }
       }
@@ -769,6 +1747,22 @@
         }
       }
     },
+    "params.hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap a number to type, or fine-tune with + and −."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击数字直接输入，或使用加减按钮微调。"
+          }
+        }
+      }
+    },
     "params.motor": {
       "localizations": {
         "en": {
@@ -786,6 +1780,86 @@
       }
     },
     "params.section": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grind Parameters"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "研磨参数"
+          }
+        }
+      }
+    },
+    "params.send.notice": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loads parameters only. The grinder will not start."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只装填参数，不会启动机器。"
+          }
+        }
+      }
+    },
+    "params.sending": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在发送…"
+          }
+        }
+      }
+    },
+    "params.countdown": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Countdown"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机倒计时"
+          }
+        }
+      }
+    },
+    "params.countdown.local": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Display only · not sent to grinder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅本机提示 · 不发送给磨豆机"
+          }
+        }
+      }
+    },
+    "params.title": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -849,6 +1923,22 @@
         }
       }
     },
+    "profiles.addBean.hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use the button below to link a bean."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击下面按钮关联豆子"
+          }
+        }
+      }
+    },
     "profiles.allLinked": {
       "localizations": {
         "en": {
@@ -861,6 +1951,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "所有豆子都已关联。"
+          }
+        }
+      }
+    },
+    "profiles.allLinked.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All linked"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部已关联"
+          }
+        }
+      }
+    },
+    "profiles.delete.message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beans and history records will be kept."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "豆子与历史记录会保留。"
+          }
+        }
+      }
+    },
+    "profiles.delete.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this grind profile?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除研磨配置？"
           }
         }
       }
@@ -881,18 +2019,46 @@
         }
       }
     },
+    "profiles.heading": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Grind Profiles" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "研磨配置" } }
+      }
+    },
+    "profiles.subtitle": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "A drink can have multiple profiles, each linked to multiple beans." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "一个饮品可以有多份配置，每份配置可关联多款豆子。" } }
+      }
+    },
     "profiles.empty": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No profiles yet. Tap + to create one."
+            "value": "Start with your first named profile, then link beans as you go."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "还没有配置，点右上角 + 新建。"
+            "value": "从第一份命名配置开始，之后再逐步关联豆子。"
+          }
+        }
+      }
+    },
+    "profiles.empty.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No profiles yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有研磨配置"
           }
         }
       }
@@ -913,6 +2079,400 @@
         }
       }
     },
+    "profiles.linkedCount %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld beans linked"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 款豆子"
+          }
+        }
+      }
+    },
+    "onboarding.bluetooth" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth Pairing"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "蓝牙配对"
+          }
+        }
+      }
+    },
+    "onboarding.connectFailed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t connect. Make sure the grinder is on and nearby, then try again."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接失败，请确认磨豆机已开机并靠近手机后重试。"
+          }
+        }
+      }
+    },
+    "onboarding.connectHome" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect & Open Home"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接并进入首页"
+          }
+        }
+      }
+    },
+    "onboarding.connecting" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecting…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在连接…"
+          }
+        }
+      }
+    },
+    "onboarding.defaultName" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kitchen Grinder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "厨房磨豆机"
+          }
+        }
+      }
+    },
+    "onboarding.firstSetup" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "First Setup"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "首次设置"
+          }
+        }
+      }
+    },
+    "onboarding.found %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Found %lld devices"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发现 %lld 台设备"
+          }
+        }
+      }
+    },
+    "onboarding.grinderKind %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bochoy Grinder · %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "菠菜磨豆机 · %@"
+          }
+        }
+      }
+    },
+    "onboarding.nameHint" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This name only distinguishes devices in the app. You can change it later."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名称仅用于在 App 中区分设备，之后可以修改。"
+          }
+        }
+      }
+    },
+    "onboarding.nameLabel" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Name This Grinder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "给这台磨豆机取个名字"
+          }
+        }
+      }
+    },
+    "onboarding.namePlaceholder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "e.g. Kitchen Grinder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "例如：厨房磨豆机"
+          }
+        }
+      }
+    },
+    "onboarding.rescan" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scan Again"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新扫描"
+          }
+        }
+      }
+    },
+    "onboarding.scanning" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scanning for nearby devices…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在扫描附近设备…"
+          }
+        }
+      }
+    },
+    "onboarding.scanningHint" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This usually takes a few seconds"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通常只需几秒钟"
+          }
+        }
+      }
+    },
+    "onboarding.selectHint" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select the grinder you want to connect"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择你要连接的磨豆机"
+          }
+        }
+      }
+    },
+    "onboarding.signal.good" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Good signal"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "信号良好"
+          }
+        }
+      }
+    },
+    "onboarding.signal.strong" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strong signal"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "信号强"
+          }
+        }
+      }
+    },
+    "onboarding.skip" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Browse First"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先逛逛"
+          }
+        }
+      }
+    },
+    "onboarding.subtitle" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn on your grinder and keep it nearby. Pair it to go straight to the home page."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请打开磨豆机并靠近手机，配对后即可直接进入首页。"
+          }
+        }
+      }
+    },
+    "onboarding.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect Grinder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接磨豆机"
+          }
+        }
+      }
+    },
+    "profiles.badge.new": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "New profile" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "新配置" } }
+      }
+    },
+    "profiles.beans.hint": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Select multiple beans, or skip for now." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "可选择多款豆子，也可以暂不关联。" } }
+      }
+    },
+    "profiles.grinder.heading": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Choose a grinder" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "选择磨豆机" } }
+      }
+    },
+    "profiles.grinder.add": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Add another grinder" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "添加新的磨豆机" } }
+      }
+    },
+    "profiles.grinder.hint": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Choose the grinder for this profile." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "选择这份研磨配置使用的设备。" } }
+      }
+    },
+    "profiles.grinder.use": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Use This Grinder" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "使用这台磨豆机" } }
+      }
+    },
+    "profiles.name.heading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name your profile"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "给配置起个名字"
+          }
+        }
+      }
+    },
+    "profiles.name.hint": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "A drink can have multiple profiles, such as Daily or Strong." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "同一饮品可以拥有多份配置，例如“日常参数”或“浓郁版本”。" } }
+      }
+    },
     "profiles.name.placeholder": {
       "localizations": {
         "en": {
@@ -929,6 +2489,12 @@
         }
       }
     },
+    "profiles.newLong": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "New Grind Profile" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "新建研磨配置" } }
+      }
+    },
     "profiles.new": {
       "localizations": {
         "en": {
@@ -941,6 +2507,88 @@
           "stringUnit": {
             "state": "translated",
             "value": "新建配置"
+          }
+        }
+      }
+    },
+    "profiles.unlinked": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "No beans linked" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "未关联豆子" } }
+      }
+    },
+    "profiles.noBeans": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No beans linked yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有关联豆子"
+          }
+        }
+      }
+    },
+    "profiles.selectedCount %lld": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "(%lld selected)" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "（已选 %lld 款）" } }
+      }
+    },
+    "profiles.showFinished": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Show finished beans" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "显示已喝完的豆子" } }
+      }
+    },
+    "profiles.save": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Grind Profile"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存研磨配置"
+          }
+        }
+      }
+    },
+    "profiles.unlink.message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The bean and history records will be kept."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "豆子与历史记录会保留。"
+          }
+        }
+      }
+    },
+    "profiles.unlink.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlink this bean?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解除豆子关联？"
           }
         }
       }
@@ -961,6 +2609,22 @@
         }
       }
     },
+    "ready.kicker %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parameters sent · %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参数已发送 · %@"
+          }
+        }
+      }
+    },
     "ready.notice": {
       "localizations": {
         "en": {
@@ -977,18 +2641,164 @@
         }
       }
     },
-    "ready.title": {
+    "ready.physical": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ready to Grind"
+            "value": "You can also start with the grinder’s physical button."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "准备研磨"
+            "value": "也可以按磨豆机上的物理按钮启动"
+          }
+        }
+      }
+    },
+    "ready.heading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grinder Ready"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "磨豆机已准备好"
+          }
+        }
+      }
+    },
+    "ready.caption": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The grinder will not run until you start."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动前磨豆机不会运转"
+          }
+        }
+      }
+    },
+    "ready.readyHint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm the beans are loaded, then slide to start."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请确认已经倒豆，然后滑动开始研磨。"
+          }
+        }
+      }
+    },
+    "ready.connected": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Grinder connected" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "磨豆机连接正常" } }
+      }
+    },
+    "ready.preparing": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Connecting…" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "正在建立连接…" } }
+      }
+    },
+    "ready.deviceReady": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Device ready" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "设备已就绪" } }
+      }
+    },
+    "ready.sent": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grind parameters loaded"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "研磨参数已装填"
+          }
+        }
+      }
+    },
+    "ready.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grinder Setup"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "磨豆机准备"
+          }
+        }
+      }
+    },
+    "record.add": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Record"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "补记"
+          }
+        }
+      }
+    },
+    "record.after": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After Drinking"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "喝完以后"
+          }
+        }
+      }
+    },
+    "record.after.hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional forever"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可永远不补"
           }
         }
       }
@@ -1057,6 +2867,54 @@
         }
       }
     },
+    "record.current": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前有效"
+          }
+        }
+      }
+    },
+    "record.delete.message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This cannot be undone. Profiles and beans will not be affected."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除后无法恢复，配置与豆子不受影响。"
+          }
+        }
+      }
+    },
+    "record.delete.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this record?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除这条记录？"
+          }
+        }
+      }
+    },
     "record.detail": {
       "localizations": {
         "en": {
@@ -1094,7 +2952,23 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No grind records yet"
+            "value": "A record is created automatically after each grind."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成一次研磨后，会自动生成档案。"
+          }
+        }
+      }
+    },
+    "record.empty.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No records yet"
           }
         },
         "zh-Hans": {
@@ -1281,6 +3155,22 @@
         }
       }
     },
+    "record.save": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Record"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存记录"
+          }
+        }
+      }
+    },
     "record.select": {
       "localizations": {
         "en": {
@@ -1345,6 +3235,294 @@
         }
       }
     },
+    "records.filter.all": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部"
+          }
+        }
+      }
+    },
+    "records.noPending": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Every record has been annotated."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有记录都已完成补录。"
+          }
+        }
+      }
+    },
+    "records.noPending.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing pending"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有待补记录"
+          }
+        }
+      }
+    },
+    "records.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Every grind, on record"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每一次研磨都有档案"
+          }
+        }
+      }
+    },
+    "session.continue": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Grinding"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "继续研磨"
+          }
+        }
+      }
+    },
+    "session.countdown": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Countdown"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机倒计时"
+          }
+        }
+      }
+    },
+    "session.elapsed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "seconds elapsed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已用秒数"
+          }
+        }
+      }
+    },
+    "session.stop.message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopping requires a Bluetooth connection. If disconnected, stop the grinder at the device."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止命令需要保持蓝牙连接；断线时请在磨豆机上停止。"
+          }
+        }
+      }
+    },
+    "session.stop.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop grinding?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止研磨？"
+          }
+        }
+      }
+    },
+    "reconnect.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grinders Not Connected"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "磨豆机未连接"
+          }
+        }
+      }
+    },
+    "reconnect.description": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your paired grinders are currently disconnected. Reconnect now?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次配对的磨豆机当前未连接。是否重新连接？"
+          }
+        }
+      }
+    },
+    "reconnect.connectAll": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部连接"
+          }
+        }
+      }
+    },
+    "reconnect.ignore": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignore"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "忽略"
+          }
+        }
+      }
+    },
+    "reconnect.note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can still use your records and connect later in Settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "忽略后仍可正常使用记录，也可稍后在设置中连接。"
+          }
+        }
+      }
+    },
+    "diagnostics.description": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local connection and operation logs. Sharing only occurs when you choose a destination."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅包含本机连接与操作日志，只有主动分享时才会发送到你选择的位置。"
+          }
+        }
+      }
+    },
+    "diagnostics.export": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Diagnostics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出诊断日志"
+          }
+        }
+      }
+    },
+    "diagnostics.share": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share Diagnostics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享诊断日志"
+          }
+        }
+      }
+    },
+    "settings.default": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认"
+          }
+        }
+      }
+    },
     "settings.grinders": {
       "localizations": {
         "en": {
@@ -1357,6 +3535,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "磨豆机"
+          }
+        }
+      }
+    },
+    "settings.hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swipe left on a grinder to edit or unpair it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左滑设备，可编辑或解绑每台磨豆机。"
+          }
+        }
+      }
+    },
+    "settings.pairGrinder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair Grinder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对磨豆机"
           }
         }
       }
@@ -1377,6 +3587,22 @@
         }
       }
     },
+    "settings.pairedCount %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld grinders"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "磨豆机 %lld 台"
+          }
+        }
+      }
+    },
     "settings.scanning": {
       "localizations": {
         "en": {
@@ -1389,6 +3615,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在搜索 CRYSTAL 磨豆机…"
+          }
+        }
+      }
+    },
+    "settings.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grinders and app preferences"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "磨豆机与偏好设置"
           }
         }
       }
@@ -1421,6 +3663,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "已连接"
+          }
+        }
+      }
+    },
+    "state.system": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grinder state"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "磨豆机状态"
+          }
+        }
+      }
+    },
+    "state.unknown": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown / needs confirmation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未知／待确认"
+          }
+        }
+      }
+    },
+    "state.connecting": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接中…"
           }
         }
       }
@@ -1549,6 +3839,262 @@
           "stringUnit": {
             "state": "translated",
             "value": "设置"
+          }
+        }
+      }
+    },
+    "taste.acidity.note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bright, gentle acidity"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "明亮、柔和的酸感"
+          }
+        }
+      }
+    },
+    "taste.acidity": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acidity"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "酸"
+          }
+        }
+      }
+    },
+    "taste.astringency.note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A drying sensation in the mouth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "口腔中的收敛感"
+          }
+        }
+      }
+    },
+    "taste.astringency": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Astringency"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "涩"
+          }
+        }
+      }
+    },
+    "taste.bitterness.note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How pronounced the bitterness is"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "苦感的明显程度"
+          }
+        }
+      }
+    },
+    "taste.bitterness": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bitterness"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "苦"
+          }
+        }
+      }
+    },
+    "taste.sweetness.note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sweetness and aftertaste"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "甜感与回甘"
+          }
+        }
+      }
+    },
+    "taste.sweetness": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sweetness"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "甜"
+          }
+        }
+      }
+    },
+    "toast.bean.finished": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marked as finished"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已标记喝完"
+          }
+        }
+      }
+    },
+    "toast.bean.reactivated": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bean reactivated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "豆子已重新激活"
+          }
+        }
+      }
+    },
+    "toast.bean.saved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bean saved"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "豆子已保存"
+          }
+        }
+      }
+    },
+    "toast.drink.deleted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drink and profiles deleted; records kept"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "饮品及其配置已删除，记录已保留"
+          }
+        }
+      }
+    },
+    "toast.drink.saved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drink saved. You can now add a grind profile."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "饮品已保存，可继续新建研磨配置"
+          }
+        }
+      }
+    },
+    "toast.drink.updated": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drink changes saved"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "饮品修改已保存"
+          }
+        }
+      }
+    },
+    "toast.saved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存"
+          }
+        }
+      }
+    },
+    "unit.second.short": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "s"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "秒"
           }
         }
       }

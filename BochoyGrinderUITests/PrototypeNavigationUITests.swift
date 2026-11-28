@@ -1,0 +1,1491 @@
+import XCTest
+
+final class PrototypeNavigationUITests: XCTestCase {
+
+    @MainActor
+    func test_realOnboarding_scanSelectNameAndConnect_entersHome() {
+        let app = launchApp(onboarding: true)
+
+        XCTAssertTrue(app.descendants(matching: .any)["screen.onboarding"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["连接磨豆机"].exists)
+        XCTAssertTrue(
+            app.descendants(matching: .any)["onboarding.bluetoothIcon"].firstMatch.waitForExistence(timeout: 2),
+            "扫描状态应显示原型蓝牙图标"
+        )
+        let pair = app.buttons["onboarding.pair"]
+        XCTAssertFalse(pair.isEnabled, "未选择设备时不能连接")
+
+        let device = app.buttons["onboarding.device.CRYSTAL-A12"]
+        XCTAssertTrue(device.waitForExistence(timeout: 5), "扫描结束后显示真实设备名")
+        capture("onboarding-scan")
+        device.tap()
+
+        let name = app.textFields["onboarding.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        XCTAssertEqual(name.value as? String, "厨房磨豆机")
+        name.tap()
+        let currentName = (name.value as? String) ?? ""
+        name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: currentName.count))
+        name.typeText("吧台测试")
+        capture("onboarding-selected")
+
+        pair.tap()
+        let onboarding = app.descendants(matching: .any)["screen.onboarding"]
+        XCTAssertTrue(onboarding.waitForNonExistence(timeout: 5), "配对成功后必须关闭首次向导")
+        XCTAssertTrue(app.descendants(matching: .any)["screen.drinks"].waitForExistence(timeout: 2))
+
+        app.buttons["nav.settings"].tap()
+        XCTAssertTrue(app.staticTexts["吧台测试"].firstMatch.waitForExistence(timeout: 3))
+    }
+
+    @MainActor
+    func test_englishSystemLanguage_usesEnglishAcrossPrimaryScreens() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-in-memory", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
+        ]
+        app.launch()
+
+        XCTAssertTrue(app.staticTexts["Which cup today?"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Grinder Not Connected"].exists)
+        XCTAssertTrue(app.staticTexts["1 grind profile"].exists)
+        XCTAssertFalse(app.staticTexts["1 grind profiles"].exists)
+        capture("en-drinks")
+        app.buttons["nav.beans"].tap()
+        XCTAssertTrue(app.staticTexts["Which beans today?"].waitForExistence(timeout: 3))
+        capture("en-beans")
+        app.buttons["nav.records"].tap()
+        XCTAssertTrue(app.staticTexts["Records"].firstMatch.waitForExistence(timeout: 3))
+        capture("en-records")
+        app.buttons["nav.settings"].tap()
+        XCTAssertTrue(app.buttons["Export Diagnostics"].waitForExistence(timeout: 3))
+        capture("en-settings")
+    }
+
+    @MainActor
+    func test_demoFirstLaunch_doesNotShowOnboarding() {
+        let app = launchApp()
+
+        XCTAssertTrue(app.buttons["nav.drinks"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.descendants(matching: .any)["screen.onboarding"].exists)
+    }
+
+    @MainActor
+    func test_bottomNav_switchesAllFourPrototypeScreens() throws {
+        let app = launchApp()
+
+        let drinksNav = app.buttons["nav.drinks"]
+        XCTAssertTrue(drinksNav.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["screen.drinks"].exists)
+        XCTAssertTrue(app.staticTexts["磨豆机未连接"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["长按拖动排序，左滑编辑或删除。"].exists)
+        capture("drinks")
+
+        for (tab, screen) in [("beans", "beans"), ("records", "records"), ("settings", "settings"), ("drinks", "drinks")] {
+            app.buttons["nav.\(tab)"].tap()
+            let screenView = app.descendants(matching: .any)["screen.\(screen)"]
+            XCTAssertTrue(screenView.waitForExistence(timeout: 3), "底部栏应切换到 \(screen) 页")
+            capture(screen)
+        }
+    }
+
+    @MainActor
+    func test_demoSession_stopCaptureAndRecordDetail_usePrototypeScreens() {
+        let app = launchApp()
+
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
+        XCTAssertTrue(app.staticTexts["研磨参数已装填"].waitForExistence(timeout: 5))
+
+        let handle = app.descendants(matching: .any)["slide.start.handle"]
+        XCTAssertTrue(handle.waitForExistence(timeout: 3))
+        let track = app.descendants(matching: .any)["slide.start.track"]
+        let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = track.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: end)
+        XCTAssertTrue(app.staticTexts["研磨中"].waitForExistence(timeout: 5))
+        capture("session")
+
+        app.buttons["停止研磨"].tap()
+        let confirmation = app.descendants(matching: .any)["prototype.confirmation"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 3))
+        capture("stop-confirmation")
+        confirmation.buttons["停止研磨"].tap()
+        XCTAssertTrue(app.staticTexts["补录本次研磨"].waitForExistence(timeout: 5))
+        capture("quick-capture")
+
+        app.buttons["跳过"].tap()
+        XCTAssertTrue(app.staticTexts["记录详情"].waitForExistence(timeout: 3), "补录下方应是刚完成记录的详情页")
+        capture("record-detail")
+        XCTAssertTrue(app.staticTexts["当前有效"].exists, "每份配置最新记录显示当前有效，与待补状态独立")
+        XCTAssertFalse(app.staticTexts["待补"].exists)
+    }
+
+    @MainActor
+    func test_longPressDrink_dragsDirectlyWithoutDoneButton() {
+        let app = launchApp()
+        app.buttons["新建饮品"].tap()
+        let name = app.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        name.tap()
+        name.typeText("美式")
+        app.buttons["保存饮品"].tap()
+        XCTAssertTrue(app.buttons["新建研磨配置"].waitForExistence(timeout: 5))
+        app.buttons["prototype.back"].tap()
+        XCTAssertTrue(app.buttons["新建饮品"].waitForExistence(timeout: 5))
+        capture("device-vertical-home")
+
+        let latte = app.buttons.containing(.staticText, identifier: "拿铁").firstMatch
+        let americano = app.buttons.containing(.staticText, identifier: "美式").firstMatch
+        XCTAssertTrue(latte.waitForExistence(timeout: 3))
+        XCTAssertTrue(americano.exists)
+        let start = latte.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = americano.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.55, thenDragTo: end)
+
+        XCTAssertFalse(app.buttons["完成"].exists, "原型直接拖动，不进入带完成按钮的系统编辑模式")
+        XCTAssertGreaterThan(latte.frame.minY, americano.frame.minY, "拿铁应直接拖动到美式之后")
+        XCTAssertFalse(app.buttons["新建研磨配置"].exists, "排序松手后不能误触进入详情")
+        capture("drinks-direct-reorder")
+    }
+
+    @MainActor
+    func test_longPressDrink_diagonalDragStillReorders() {
+        let app = launchApp()
+        app.buttons["新建饮品"].tap()
+        let name = app.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        name.tap()
+        name.typeText("美式")
+        app.buttons["保存饮品"].tap()
+        XCTAssertTrue(app.buttons["新建研磨配置"].waitForExistence(timeout: 3))
+        app.buttons["prototype.back"].tap()
+        XCTAssertTrue(app.buttons["新建饮品"].waitForExistence(timeout: 3))
+
+        let latte = app.buttons.containing(.staticText, identifier: "拿铁").firstMatch
+        let americano = app.buttons.containing(.staticText, identifier: "美式").firstMatch
+        XCTAssertTrue(latte.waitForExistence(timeout: 3))
+        XCTAssertTrue(americano.exists)
+        let start = latte.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+        let end = americano.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5))
+        start.press(forDuration: 0.55, thenDragTo: end)
+
+        XCTAssertFalse(app.buttons["完成"].exists)
+        XCTAssertGreaterThan(latte.frame.minY, americano.frame.minY, "斜向拖动不能中途变成左滑")
+        capture("drinks-diagonal-reorder")
+    }
+
+    @MainActor
+    func test_longPressDrink_verticalDragUp_movesItemBeforeTarget() {
+        let app = launchApp()
+        createDrink(name: "美式", in: app)
+
+        let latte = app.buttons.containing(.staticText, identifier: "拿铁").firstMatch
+        let americano = app.buttons.containing(.staticText, identifier: "美式").firstMatch
+        XCTAssertTrue(latte.waitForExistence(timeout: 3))
+        XCTAssertTrue(americano.exists)
+        let start = americano.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = latte.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.55, thenDragTo: end)
+
+        XCTAssertLessThan(americano.frame.minY, latte.frame.minY, "向上拖动应把美式移到拿铁之前")
+        capture("drinks-vertical-up-reorder")
+    }
+
+    @MainActor
+    func test_longPressDrink_verticalDragInScrollableList_movesItemWithoutScrollingList() {
+        let app = launchApp()
+        for name in ["美式", "手冲", "冷萃", "浓缩", "摩卡", "澳白", "卡布"] {
+            createDrink(name: name, in: app)
+        }
+
+        let latte = app.buttons.containing(.staticText, identifier: "拿铁").firstMatch
+        let coldBrew = app.buttons.containing(.staticText, identifier: "冷萃").firstMatch
+        let unchanged = app.buttons.containing(.staticText, identifier: "浓缩").firstMatch
+        XCTAssertTrue(latte.waitForExistence(timeout: 3))
+        XCTAssertTrue(coldBrew.exists)
+        XCTAssertTrue(unchanged.exists)
+        let unchangedY = unchanged.frame.minY
+
+        let start = latte.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = coldBrew.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.55, thenDragTo: end)
+        Thread.sleep(forTimeInterval: 0.3)
+
+        XCTAssertGreaterThan(latte.frame.minY, coldBrew.frame.minY, "纵向拖动应把拿铁移到冷萃之后")
+        XCTAssertEqual(unchanged.frame.minY, unchangedY, accuracy: 1, "拖动卡片时不应同时滚动列表")
+        capture("drinks-vertical-scrollable-reorder")
+    }
+
+    @MainActor
+    func test_scrollableDrinkList_shortVerticalDrag_scrollsWithoutReordering() {
+        let app = launchApp()
+        for name in ["美式", "手冲", "冷萃", "浓缩", "摩卡", "澳白", "卡布"] {
+            createDrink(name: name, in: app)
+        }
+
+        let latte = app.buttons.containing(.staticText, identifier: "拿铁").firstMatch
+        let americano = app.buttons.containing(.staticText, identifier: "美式").firstMatch
+        let coldBrew = app.buttons.containing(.staticText, identifier: "冷萃").firstMatch
+        XCTAssertTrue(coldBrew.waitForExistence(timeout: 3))
+        let originalY = coldBrew.frame.minY
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        Thread.sleep(forTimeInterval: 0.3)
+
+        XCTAssertLessThan(coldBrew.frame.minY, originalY - 20, "未长按的纵向滑动应滚动列表")
+        XCTAssertLessThan(latte.frame.minY, americano.frame.minY, "普通滚动不能改变饮品顺序")
+        capture("drinks-vertical-normal-scroll")
+    }
+
+    @MainActor
+    func test_newDrink_matchesPrototypeWithoutTypeAndOpensDetailAfterSave() {
+        let app = launchApp()
+
+        app.buttons["新建饮品"].tap()
+        XCTAssertTrue(app.staticTexts["饮品用于整理研磨配置，例如浓缩、拿铁或手冲。"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["饮品名"].exists)
+        assertTypeControlsAbsent(in: app)
+        let name = app.textFields.firstMatch
+        name.tap()
+        name.typeText("手冲测试")
+        capture("drink-form")
+        app.buttons["保存饮品"].tap()
+
+        XCTAssertTrue(app.buttons["新建研磨配置"].waitForExistence(timeout: 3), "保存后进入新饮品的配置列表")
+        XCTAssertTrue(app.staticTexts["饮品已保存，可继续新建研磨配置"].waitForExistence(timeout: 1))
+    }
+
+    @MainActor
+    func test_newDrink_duplicateName_showsExistingMessageWithoutSaving() {
+        let app = launchApp()
+
+        app.buttons["新建饮品"].tap()
+        let name = app.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        name.tap()
+        name.typeText("拿铁")
+        app.buttons["保存饮品"].tap()
+
+        XCTAssertTrue(app.staticTexts["已经存在饮品"].waitForExistence(timeout: 1))
+        XCTAssertTrue(name.exists, "重名时停留在当前表单")
+        XCTAssertFalse(app.buttons["新建研磨配置"].exists, "重名时不能进入详情页")
+        capture("duplicate-drink")
+        app.buttons["prototype.back"].tap()
+        XCTAssertTrue(app.buttons["新建饮品"].waitForExistence(timeout: 3))
+        XCTAssertEqual(app.buttons.containing(.staticText, identifier: "拿铁").count, 1)
+    }
+
+    @MainActor
+    func test_editDrink_duplicateName_showsExistingMessageWithoutSaving() {
+        let app = launchApp()
+
+        app.buttons["新建饮品"].tap()
+        let newName = app.textFields.firstMatch
+        XCTAssertTrue(newName.waitForExistence(timeout: 3))
+        newName.tap()
+        newName.typeText("美式")
+        app.buttons["保存饮品"].tap()
+        XCTAssertTrue(app.buttons["新建研磨配置"].waitForExistence(timeout: 3))
+        app.buttons["prototype.back"].tap()
+        XCTAssertTrue(app.buttons["新建饮品"].waitForExistence(timeout: 3))
+
+        let americano = app.buttons.containing(.staticText, identifier: "美式").firstMatch
+        XCTAssertTrue(americano.waitForExistence(timeout: 3))
+        americano.swipeLeft()
+        let edit = app.buttons.matching(NSPredicate(format: "label == '编辑'"))
+            .allElementsBoundByIndex
+            .first(where: { button in
+                let frame = button.frame
+                return button.isHittable
+                    && frame.midY >= americano.frame.minY
+                    && frame.midY <= americano.frame.maxY
+                    && frame.minX >= app.frame.minX
+                    && frame.maxX <= app.frame.maxX
+            })
+        XCTAssertNotNil(edit, "只点击当前展开行的编辑按钮")
+        edit?.tap()
+        let name = app.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        name.tap()
+        let currentName = (name.value as? String) ?? ""
+        name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: currentName.count))
+        name.typeText("拿铁")
+        app.buttons["保存饮品"].tap()
+
+        XCTAssertTrue(app.staticTexts["已经存在饮品"].waitForExistence(timeout: 1))
+        XCTAssertTrue(name.exists, "编辑成重名时停留在当前表单")
+        XCTAssertFalse(app.buttons["新建研磨配置"].exists)
+        capture("duplicate-drink-edit")
+        app.buttons["prototype.back"].tap()
+        XCTAssertTrue(americano.waitForExistence(timeout: 3))
+        XCTAssertEqual(app.buttons.containing(.staticText, identifier: "拿铁").count, 1)
+    }
+
+    @MainActor
+    func test_newProfileWizard_selectsExistingBean() {
+        let app = launchApp()
+
+        app.buttons["nav.beans"].tap()
+        app.buttons["新建豆子"].tap()
+        let beanName = app.textFields["豆子名称"]
+        XCTAssertTrue(beanName.waitForExistence(timeout: 3))
+        beanName.tap()
+        beanName.typeText("瑰夏")
+        app.buttons["保存豆子"].tap()
+        XCTAssertTrue(app.staticTexts["瑰夏"].waitForExistence(timeout: 3), "保存后关闭表单并返回豆子列表")
+
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.buttons["新建研磨配置"].tap()
+        let profileName = app.textFields["配置名称"]
+        profileName.tap()
+        profileName.typeText("拼配测试")
+        app.buttons["继续"].tap()
+
+        XCTAssertTrue(app.staticTexts["瑰夏"].waitForExistence(timeout: 3), "有豆子时进入选豆步骤")
+        app.staticTexts["瑰夏"].tap()
+        capture("wizard-beans")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH '继续'")).firstMatch.tap()
+        app.buttons["保存研磨配置"].tap()
+        XCTAssertTrue(app.staticTexts["拼配测试"].waitForExistence(timeout: 3))
+    }
+
+    @MainActor
+    func test_newProfileWizard_entersNameThenParametersAndSaves() {
+        let app = launchApp()
+
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        capture("after-drink-row-tap")
+        app.buttons["新建研磨配置"].tap()
+        let nameField = app.textFields["配置名称"]
+        XCTAssertTrue(nameField.waitForExistence(timeout: 3))
+        nameField.tap()
+        nameField.typeText("浓郁版")
+        capture("wizard-name")
+
+        app.buttons["继续"].tap()
+
+        XCTAssertTrue(app.staticTexts["浓郁版"].waitForExistence(timeout: 3), "继续后进入参数步骤")
+        XCTAssertTrue(app.staticTexts["研磨度"].exists)
+        capture("wizard-params")
+        app.buttons["保存研磨配置"].tap()
+        XCTAssertTrue(app.staticTexts["浓郁版"].waitForExistence(timeout: 3), "保存后配置列表显示新配置")
+    }
+
+    @MainActor
+    func test_deleteDrink_usesPrototypeBottomConfirmation() {
+        let app = launchApp()
+
+        let row = app.buttons.containing(.staticText, identifier: "拿铁").firstMatch
+        row.swipeLeft()
+        capture("delete-actions-open")
+        app.buttons["删除"].tap()
+
+        XCTAssertTrue(
+            app.descendants(matching: .any)["prototype.confirmation"].waitForExistence(timeout: 3),
+            "删除确认应使用原型底部卡片，而不是系统 alert"
+        )
+        XCTAssertTrue(
+            app.buttons["删除饮品及 1 份配置"].exists,
+            "删除按钮应包含该饮品实际的配置数量"
+        )
+        capture("delete-confirmation")
+        app.buttons["取消"].tap()
+        XCTAssertTrue(app.staticTexts["拿铁"].exists)
+    }
+
+    @MainActor
+    func test_editDrink_savesNameWithoutTypeAndOpensDetail() {
+        let app = launchApp()
+
+        let row = app.buttons.containing(.staticText, identifier: "拿铁").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        row.swipeLeft()
+        let edit = app.buttons["编辑"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 2))
+        edit.tap()
+        let name = app.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        assertTypeControlsAbsent(in: app)
+        name.tap()
+        let currentName = (name.value as? String) ?? ""
+        name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: currentName.count))
+        name.typeText("冰拿铁")
+        app.buttons["保存饮品"].tap()
+
+        XCTAssertTrue(app.buttons["新建研磨配置"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["饮品修改已保存"].waitForExistence(timeout: 1))
+        XCTAssertTrue(app.buttons["prototype.back"].waitForExistence(timeout: 3))
+        app.buttons["prototype.back"].tap()
+        XCTAssertTrue(
+            app.buttons.containing(.staticText, identifier: "冰拿铁").firstMatch
+                .waitForExistence(timeout: 3)
+        )
+        XCTAssertFalse(app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.exists)
+    }
+
+    @MainActor
+    func test_deleteDrink_showsPrototypeToastAndSingleLineEmptyState() {
+        let app = launchApp()
+
+        let row = app.buttons.containing(.staticText, identifier: "拿铁").firstMatch
+        row.swipeLeft()
+        capture("delete-actions-open")
+        app.buttons["删除"].tap()
+        XCTAssertTrue(app.buttons["删除饮品及 1 份配置"].waitForExistence(timeout: 3))
+        app.buttons["删除饮品及 1 份配置"].tap()
+
+        XCTAssertTrue(app.staticTexts["饮品及其配置已删除，记录已保留"].waitForExistence(timeout: 1))
+        XCTAssertTrue(app.staticTexts["点击上方 +，从第一杯开始。"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["拿铁"].exists)
+    }
+
+    @MainActor
+    func test_readyScreen_whenDeviceStateUnknown_showsNeedsConfirmation() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-unknown-state"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
+
+        XCTAssertTrue(app.staticTexts["研磨参数已装填"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["未知／待确认"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["正在建立连接…"].exists)
+        XCTAssertFalse(app.staticTexts["设备已就绪"].exists)
+        XCTAssertFalse(app.buttons["slide.start.handle"].isEnabled, "未知状态必须禁用滑动启动")
+    }
+
+    @MainActor
+    func test_demoSendFlow_showsPrototypeReadyScreen() {
+        let app = launchApp()
+
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        XCTAssertTrue(app.staticTexts["研磨参数"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["nav.drinks"].exists, "参数页不显示主 Tab 底部栏")
+        capture("params")
+
+        let send = app.buttons["发送到磨豆机"]
+        XCTAssertTrue(send.waitForExistence(timeout: 3))
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        Thread.sleep(forTimeInterval: 1)
+        capture("after-send")
+        XCTAssertTrue(app.staticTexts["研磨参数已装填"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["研磨中"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+        XCTAssertFalse(app.buttons["nav.drinks"].exists, "准备页不显示主 Tab 底部栏")
+        capture("ready")
+    }
+
+    @MainActor
+    func test_startWaiting_staysOnReadyScreenUntilRealGrinding() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-accessibility", "-ui-testing-slow-start"]
+        app.launch()
+        openReadyForStart(in: app)
+
+        app.buttons["slide.start.accessible"].tap()
+
+        XCTAssertTrue(app.staticTexts["启动中…"].waitForExistence(timeout: 1))
+        XCTAssertTrue(app.staticTexts["研磨参数已装填"].exists, "启动等待必须留在准备页，不能弹独立启动页")
+        XCTAssertFalse(app.descendants(matching: .any)["session.starting.cover"].exists, "不得出现全屏启动封面")
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+        capture("ready-starting")
+        XCTAssertTrue(app.staticTexts["研磨中"].waitForExistence(timeout: 5), "真实 grinding 后才进入研磨页")
+    }
+
+    @MainActor
+    func test_startFailure_staysOnReadyScreenAndAllowsRetry() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-accessibility", "-ui-testing-start-failure"]
+        app.launch()
+        openReadyForStart(in: app)
+
+        app.buttons["slide.start.accessible"].tap()
+
+        let alert = app.alerts["启动失败"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["研磨参数已装填"].exists, "启动失败不得退回参数页")
+        capture("ready-start-failure")
+        alert.buttons["好"].tap()
+        XCTAssertTrue(app.staticTexts["研磨参数已装填"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["slide.start.accessible"].isEnabled, "关闭提示后可在准备页重试")
+    }
+
+    @MainActor
+    func test_parameterNumericFields_shareTheSameCenterColumn() {
+        let app = launchApp()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+
+        let grind = app.textFields["parameter.grind.value"]
+        let motor = app.textFields["parameter.motor.value"]
+        XCTAssertTrue(grind.waitForExistence(timeout: 3))
+        XCTAssertEqual(motor.value as? String, "1200", "四位原生参数必须完整显示，不使用千分位")
+        for identifier in ["parameter.motor.value", "parameter.feed.value", "countdown.value"] {
+            let field = app.textFields[identifier]
+            XCTAssertTrue(field.exists, "缺少参数输入框 \(identifier)")
+            XCTAssertEqual(field.frame.midX, grind.frame.midX, accuracy: 1, "\(identifier) 必须与研磨度输入框同列居中")
+            XCTAssertEqual(field.frame.width, 82, accuracy: 1)
+        }
+    }
+
+    @MainActor
+    func test_configCountdown_editAndSave_persistsValue() {
+        let app = launchApp()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+
+        let countdown = app.textFields["countdown.value"]
+        XCTAssertTrue(countdown.waitForExistence(timeout: 3))
+        replaceText(in: countdown, with: "14.5")
+        app.buttons["保存"].tap()
+        app.buttons["prototype.back"].tap()
+        app.staticTexts["拿铁标准"].tap()
+
+        XCTAssertEqual(app.textFields["countdown.value"].value as? String, "14.5")
+    }
+
+    @MainActor
+    func test_newHandPourProfile_countdownDefaultsToFifteenAndSavesEdit() {
+        let app = launchApp()
+        app.buttons["新建饮品"].tap()
+        let drinkName = app.textFields.firstMatch
+        drinkName.tap()
+        drinkName.typeText("周末手冲")
+        app.buttons["保存饮品"].tap()
+        app.buttons["新建研磨配置"].tap()
+        let profileName = app.textFields.firstMatch
+        profileName.tap()
+        profileName.typeText("手冲标准")
+        app.buttons["继续"].tap()
+
+        let countdown = app.textFields["countdown.value"]
+        XCTAssertTrue(countdown.waitForExistence(timeout: 3))
+        XCTAssertEqual(countdown.value as? String, "15")
+        replaceText(in: countdown, with: "14.5")
+        app.buttons["保存研磨配置"].tap()
+        app.staticTexts["手冲标准"].tap()
+
+        XCTAssertEqual(app.textFields["countdown.value"].value as? String, "14.5")
+    }
+
+    @MainActor
+    func test_sessionCountdown_reachesZeroWithoutEndingOrNavigating() {
+        let app = launchApp()
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        let countdown = app.textFields["countdown.value"]
+        XCTAssertTrue(countdown.waitForExistence(timeout: 3))
+        replaceText(in: countdown, with: "1")
+        XCTAssertEqual(countdown.value as? String, "1")
+        app.buttons["发送到磨豆机"].tap()
+        let handle = app.descendants(matching: .any)["slide.start.handle"]
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        let track = app.descendants(matching: .any)["slide.start.track"]
+        handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: track.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)))
+        XCTAssertTrue(app.staticTexts["研磨中"].waitForExistence(timeout: 5))
+        let remaining = app.descendants(matching: .any)["session.countdown.value"]
+        XCTAssertTrue(remaining.waitForExistence(timeout: 2))
+        XCTAssertTrue(app.descendants(matching: .any)["session.countdown.value"].waitForExistence(timeout: 2))
+        Thread.sleep(forTimeInterval: 1.5)
+
+        XCTAssertEqual(remaining.label, "0.0")
+        XCTAssertTrue(app.staticTexts["研磨中"].exists)
+        XCTAssertTrue(app.buttons["停止研磨"].exists)
+        XCTAssertFalse(app.staticTexts["补录本次研磨"].exists)
+        XCTAssertFalse(app.staticTexts["记录详情"].exists)
+        capture("session-countdown-zero")
+    }
+
+    @MainActor
+    func test_recordDetail_showsActualLocalCountdownSnapshot() {
+        let app = launchApp()
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        let countdown = app.textFields["countdown.value"]
+        XCTAssertTrue(countdown.waitForExistence(timeout: 3))
+        replaceText(in: countdown, with: "14.5")
+        app.buttons["发送到磨豆机"].tap()
+        let handle = app.descendants(matching: .any)["slide.start.handle"]
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        let track = app.descendants(matching: .any)["slide.start.track"]
+        handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: track.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)))
+        XCTAssertTrue(app.buttons["停止研磨"].waitForExistence(timeout: 5))
+        app.buttons["停止研磨"].tap()
+        app.descendants(matching: .any)["prototype.confirmation"].buttons["停止研磨"].tap()
+        XCTAssertTrue(app.buttons["跳过"].waitForExistence(timeout: 5))
+        app.buttons["跳过"].tap()
+
+        let snapshot = app.staticTexts["record.countdown.value"]
+        XCTAssertTrue(snapshot.waitForExistence(timeout: 3))
+        XCTAssertEqual(snapshot.label, "14.5")
+    }
+
+    @MainActor
+    func test_drinkDetailAndParams_recordActionsOpenGlobalRecords() {
+        let app = launchApp()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+
+        let drinkRecords = app.buttons["记录"]
+        XCTAssertTrue(drinkRecords.waitForExistence(timeout: 3))
+        drinkRecords.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["screen.records"].waitForExistence(timeout: 3))
+
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        let parameterRecords = app.buttons["记录"]
+        XCTAssertTrue(parameterRecords.waitForExistence(timeout: 3))
+        parameterRecords.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["screen.records"].waitForExistence(timeout: 3))
+    }
+
+    @MainActor
+    func test_drinkDetail_showsPrototypeProfileIntro() {
+        let app = launchApp()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+
+        XCTAssertTrue(app.staticTexts["研磨配置"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["一个饮品可以有多份配置，每份配置可关联多款豆子。"].exists)
+    }
+
+    @MainActor
+    func test_drinkDetail_addProfileAction_usesPrototypeLabel() {
+        let app = launchApp()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+
+        XCTAssertTrue(app.buttons["新建研磨配置"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["新建配置"].exists)
+    }
+
+    @MainActor
+    func test_drinkConfigCard_showsPrototypeFallbackAndDisclosure() {
+        let app = launchApp()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+
+        XCTAssertTrue(app.staticTexts["未关联豆子"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["profile.disclosure"].exists)
+    }
+
+    @MainActor
+    func test_drinkDetail_emptyProfiles_usePrototypeEmptyState() {
+        let app = launchApp()
+        app.buttons["新建饮品"].tap()
+        let field = app.textFields.firstMatch
+        field.tap()
+        field.typeText("美式")
+        app.buttons["保存饮品"].tap()
+
+        XCTAssertTrue(app.staticTexts["还没有研磨配置"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["从第一份命名配置开始，之后再逐步关联豆子。"].exists)
+    }
+
+    @MainActor
+    func test_drinkConfigSwipe_editOpensParameters() {
+        let app = launchApp()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.cells.containing(.staticText, identifier: "拿铁标准").firstMatch.swipeLeft()
+
+        app.buttons["编辑"].tap()
+
+        XCTAssertTrue(app.staticTexts["研磨参数"].waitForExistence(timeout: 3))
+    }
+
+    @MainActor
+    func test_drinkConfigCard_showsRawNativeValuesWithoutPhysicalUnits() {
+        let app = launchApp()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        capture("config-card-native-values")
+
+        XCTAssertTrue(app.staticTexts["830 · 1200 · 88"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["830 · 1200 RPM · 88"].exists)
+    }
+
+    @MainActor
+    func test_slideStart_accessibilityEquivalent_startsGrinding() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-accessibility"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
+        let accessibleStart = app.buttons["slide.start.accessible"]
+        XCTAssertTrue(accessibleStart.waitForExistence(timeout: 5))
+
+        accessibleStart.tap()
+
+        XCTAssertTrue(app.staticTexts["研磨中"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func test_slideStart_normalTap_doesNotStart() {
+        let app = launchApp()
+        openReadyForStart(in: app)
+        let handle = app.buttons["slide.start.handle"]
+        XCTAssertTrue(handle.waitForExistence(timeout: 3))
+
+        handle.tap()
+
+        XCTAssertFalse(app.staticTexts["研磨中"].waitForExistence(timeout: 1))
+        XCTAssertTrue(app.staticTexts["磨豆机已准备好"].exists)
+    }
+
+    @MainActor
+    func test_stopConfirmation_warnsThatBluetoothConnectionIsRequired() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-accessibility"]
+        app.launch()
+        openReadyForStart(in: app)
+        app.buttons["slide.start.accessible"].tap()
+        XCTAssertTrue(app.staticTexts["研磨中"].waitForExistence(timeout: 5))
+        app.buttons["停止研磨"].tap()
+
+        let confirmation = app.descendants(matching: .any)["prototype.confirmation"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 3))
+        XCTAssertTrue(confirmation.staticTexts["停止命令需要保持蓝牙连接；断线时请在磨豆机上停止。"].exists)
+    }
+
+    @MainActor
+    func test_readyScreen_matchesPrototypeDeviceCardAndSlide() {
+        let app = launchApp()
+        openReadyForStart(in: app)
+
+        XCTAssertTrue(app.staticTexts["磨豆机准备"].exists)
+        XCTAssertTrue(app.staticTexts["参数已发送 · 拿铁"].exists)
+        XCTAssertTrue(app.staticTexts["设备已就绪"].exists)
+        XCTAssertTrue(app.staticTexts["研磨参数已装填"].exists)
+        XCTAssertTrue(app.staticTexts["磨豆机连接正常"].exists)
+        XCTAssertTrue(app.staticTexts["向右滑动开始研磨"].exists)
+    }
+
+    @MainActor
+    func test_readyScreen_parameterLabelsAppearAboveValues() {
+        let app = launchApp()
+        openReadyForStart(in: app)
+
+        let label = app.staticTexts["研磨度"].firstMatch
+        let value = app.staticTexts["830"].firstMatch
+        XCTAssertTrue(label.exists && value.exists)
+        XCTAssertLessThan(label.frame.maxY, value.frame.minY)
+    }
+
+    @MainActor
+    func test_completedSession_doesNotLeaveStaleReadyPage() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-accessibility"]
+        app.launch()
+        openReadyForStart(in: app)
+        app.buttons["slide.start.accessible"].tap()
+        XCTAssertTrue(app.staticTexts["研磨中"].waitForExistence(timeout: 5))
+        app.buttons["停止研磨"].tap()
+        app.descendants(matching: .any)["prototype.confirmation"].buttons["停止研磨"].tap()
+        XCTAssertTrue(app.staticTexts["补录本次研磨"].waitForExistence(timeout: 5))
+        app.buttons["跳过"].tap()
+        XCTAssertTrue(app.buttons["跳过"].waitForNonExistence(timeout: 3), "等待补录弹层完全关闭")
+        XCTAssertTrue(app.staticTexts["记录详情"].waitForExistence(timeout: 3))
+        app.buttons["prototype.back"].tap()
+        app.buttons["nav.drinks"].tap()
+
+        XCTAssertFalse(app.staticTexts["磨豆机已准备好"].exists, "完成会话后不能残留旧准备页")
+        XCTAssertFalse(app.descendants(matching: .any)["slide.start.handle"].exists)
+        XCTAssertTrue(
+            app.staticTexts["研磨参数"].exists
+                || app.staticTexts["研磨配置"].exists
+                || app.staticTexts["想喝哪一杯？"].exists
+        )
+    }
+
+    @MainActor
+    func test_readyScreen_showsReadyHeadingAndSlideCaption() {
+        let app = launchApp()
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
+        capture("ready-heading")
+
+        XCTAssertTrue(app.staticTexts["磨豆机已准备好"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["请确认已经倒豆，然后滑动开始研磨。"].exists)
+        XCTAssertTrue(app.staticTexts["启动前磨豆机不会运转"].exists)
+    }
+
+    @MainActor
+    func test_coldLaunchReconnect_listsAllPairedAndIgnoreKeepsLibraryAccessible() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-reconnect"
+        ]
+        app.launch()
+
+        let prompt = app.descendants(matching: .any)["reconnect.prompt"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        XCTAssertTrue(prompt.staticTexts["吧台磨"].exists)
+        XCTAssertTrue(prompt.staticTexts["手冲磨"].exists)
+        prompt.buttons["忽略"].tap()
+        XCTAssertFalse(prompt.exists)
+        XCTAssertTrue(app.buttons["新建饮品"].waitForExistence(timeout: 3))
+    }
+
+    @MainActor
+    func test_coldLaunchReconnect_connectOneKeepsOtherDevicePending() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-reconnect"
+        ]
+        app.launch()
+        let prompt = app.descendants(matching: .any)["reconnect.prompt"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+
+        prompt.buttons["连接吧台磨"].tap()
+
+        XCTAssertTrue(prompt.staticTexts["已连接"].waitForExistence(timeout: 5))
+        XCTAssertTrue(prompt.staticTexts["手冲磨"].exists)
+        XCTAssertTrue(prompt.buttons["连接手冲磨"].exists)
+    }
+
+    @MainActor
+    func test_coldLaunchReconnect_connectAllRestoresEveryDevice() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-reconnect"
+        ]
+        app.launch()
+        let prompt = app.descendants(matching: .any)["reconnect.prompt"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+
+        prompt.buttons["全部连接"].tap()
+
+        XCTAssertTrue(app.buttons["新建饮品"].waitForExistence(timeout: 6))
+        XCTAssertFalse(prompt.exists)
+        app.buttons["nav.settings"].tap()
+        for name in ["吧台磨", "手冲磨"] {
+            let cell = app.cells.containing(.staticText, identifier: name).firstMatch
+            XCTAssertTrue(cell.staticTexts["已连接"].exists, "\(name) 必须恢复连接")
+        }
+    }
+
+    @MainActor
+    func test_settingsInlineRetry_disconnectsAndReturnsToRetry() {
+        let app = launchApp()
+        app.buttons["nav.settings"].tap()
+
+        let retry = app.buttons["重试"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["连接"].exists, "不再保留顶部连接大卡")
+        retry.tap()
+        let disconnect = app.buttons["断开"]
+        XCTAssertTrue(disconnect.waitForExistence(timeout: 5))
+        capture("settings-inline-connected")
+        disconnect.tap()
+
+        XCTAssertTrue(app.buttons["重试"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["断开"].exists)
+        capture("settings-inline-retry")
+    }
+
+    @MainActor
+    func test_settingsPairingEntry_movesScanningIntoSheet() {
+        let app = launchApp()
+        app.buttons["nav.settings"].tap()
+
+        XCTAssertFalse(app.buttons["扫描"].exists, "顶部不再放额外扫描大卡")
+        let pair = app.buttons["配对磨豆机"]
+        XCTAssertTrue(pair.waitForExistence(timeout: 3))
+        pair.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["settings.pairing.sheet"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["扫描"].exists)
+        capture("settings-pairing-entry")
+    }
+
+    @MainActor
+    func test_settingsDiagnostics_opensLocalShareSheet() {
+        let app = launchApp()
+        app.buttons["nav.settings"].tap()
+
+        app.buttons["diagnostics.export"].tap()
+
+        let share = app.buttons["diagnostics.share"]
+        XCTAssertTrue(share.waitForExistence(timeout: 3))
+        share.tap()
+        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func test_settingsGrinderGroup_canCollapseAndExpand() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-multiple-grinders"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+
+        let toggle = app.buttons["settings.grinders.toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["吧台磨"].exists)
+        toggle.tap()
+        XCTAssertFalse(app.staticTexts["吧台磨"].exists)
+        toggle.tap()
+        XCTAssertTrue(app.staticTexts["吧台磨"].waitForExistence(timeout: 2))
+    }
+
+    @MainActor
+    func test_settingsGrinderEdit_renamesWithoutLegacyStepFields() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-multiple-grinders"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        app.cells.containing(.staticText, identifier: "吧台磨").firstMatch.swipeLeft()
+        app.buttons["编辑吧台磨"].tap()
+
+        let name = app.textFields["磨豆机名字"]
+        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        replaceText(in: name, with: "  新吧台磨  ")
+        XCTAssertFalse(app.staticTexts["研磨刻度步进"].exists)
+        XCTAssertFalse(app.staticTexts["转速步进"].exists)
+        app.buttons["保存磨豆机"].tap()
+
+        XCTAssertTrue(app.staticTexts["新吧台磨"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["吧台磨"].exists)
+    }
+
+    @MainActor
+    func test_settingsInlineActions_connectAndDisconnectOnlyThatDevice() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-multiple-grinders"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        let row = app.cells.containing(.staticText, identifier: "吧台磨").firstMatch
+        row.buttons["重试"].tap()
+
+        XCTAssertTrue(app.staticTexts["已连接"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["未连接"].exists)
+        row.buttons["断开"].tap()
+        XCTAssertTrue(app.staticTexts["未连接"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["已连接"].exists)
+        XCTAssertTrue(row.buttons["重试"].exists)
+    }
+
+    @MainActor
+    func test_newProfileWithMultipleGrinders_inlineAddActionOpensSettings() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-multiple-grinders"]
+        app.launch()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.buttons["新建研磨配置"].tap()
+        let name = app.textFields.firstMatch
+        name.tap()
+        name.typeText("双机配置")
+        app.buttons["继续"].tap()
+
+        let add = app.buttons["添加新的磨豆机"]
+        XCTAssertTrue(add.waitForExistence(timeout: 3))
+        add.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["screen.settings"].waitForExistence(timeout: 3))
+    }
+
+    @MainActor
+    func test_paramsWhileSending_disableCountdownEditing() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-slow-send"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+
+        app.buttons["发送到磨豆机"].tap()
+        let countdown = app.textFields["countdown.value"]
+        XCTAssertTrue(countdown.waitForExistence(timeout: 1))
+        XCTAssertFalse(countdown.isEnabled, "发送期间不得继续修改参数或本机倒计时")
+    }
+
+    @MainActor
+    func test_recordCard_threeStarRating_showsFiveStarsWithoutNumericRating() {
+        let app = launchApp()
+        openCompletedDemoRecord(in: app)
+        app.scrollViews.firstMatch.swipeUp()
+        let thirdStar = app.buttons["record.rating.3"]
+        XCTAssertTrue(thirdStar.waitForExistence(timeout: 2))
+        thirdStar.tap()
+        XCTAssertTrue(app.staticTexts["3.0"].waitForExistence(timeout: 1), "点击后详情页必须先进入三星状态")
+        capture("record-detail-three-star-selected")
+        app.buttons["保存记录"].tap()
+
+        let card = app.descendants(matching: .any)["record.card"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 3))
+        for position in 1...5 {
+            XCTAssertTrue(
+                card.images["record.card.rating.\(position)"].exists,
+                "三星记录必须平铺第 \(position) 颗星，共五颗"
+            )
+        }
+        XCTAssertFalse(card.staticTexts["3"].exists, "列表不再显示单星加数字评分")
+        capture("records-five-star-rating")
+    }
+
+    @MainActor
+    func test_recordCard_showsRawNativeParameterSnapshot() {
+        let app = launchApp()
+        openCompletedDemoRecord(in: app)
+
+        app.buttons["prototype.back"].tap()
+
+        XCTAssertTrue(app.staticTexts["830"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["· 1200 · 88"].exists)
+        XCTAssertFalse(app.staticTexts["· 1,200 · 88"].exists)
+    }
+
+    @MainActor
+    func test_recordDetail_snapshotLabelsAppearAboveValues() {
+        let app = launchApp()
+        openCompletedDemoRecord(in: app)
+
+        let label = app.staticTexts["研磨度"].firstMatch
+        let value = app.staticTexts["record.grind.value"]
+
+        XCTAssertTrue(label.exists)
+        XCTAssertLessThan(label.frame.midY, value.frame.midY)
+    }
+
+    @MainActor
+    func test_recordDetail_nativeParametersHaveSeparatorsAndSeparateCountdown() {
+        let app = launchApp()
+        openCompletedDemoRecord(in: app)
+
+        let feed = app.staticTexts["record.feed.value"]
+        let countdown = app.staticTexts["record.countdown.value"]
+        XCTAssertTrue(countdown.waitForExistence(timeout: 3))
+        let separators = app.descendants(matching: .any)
+            .matching(identifier: "record.param.separator").allElementsBoundByIndex
+        XCTAssertEqual(separators.count, 2, "三个原生参数之间各有一条分隔线")
+        XCTAssertGreaterThan(countdown.frame.minY, feed.frame.maxY, "本机倒计时独立成行，不挤成第四列")
+        capture("record-detail-native-parameters")
+    }
+
+    @MainActor
+    func test_recordsList_matchesPrototypeControlsAndCardGeometry() {
+        let app = launchApp()
+        openCompletedDemoRecord(in: app)
+        app.buttons["prototype.back"].tap()
+
+        let all = app.buttons.containing(.staticText, identifier: "全部").firstMatch
+        let card = app.descendants(matching: .any)["record.card"].firstMatch
+        XCTAssertTrue(all.waitForExistence(timeout: 3))
+        XCTAssertTrue(card.waitForExistence(timeout: 3))
+        XCTAssertEqual(all.frame.height, 44, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(card.frame.height, 133)
+        let rowImages = app.images.allElementsBoundByIndex.filter {
+            $0.exists && $0.frame.midY >= card.frame.minY && $0.frame.midY <= card.frame.maxY
+        }
+        XCTAssertEqual(rowImages.count, 1, "记录卡片只能保留卡片内的一个 Chevron，不能再出现系统外置箭头")
+        capture("records-prototype-list")
+    }
+
+    @MainActor
+    func test_recordDetail_backWithoutSave_discardsEdits() throws {
+        let app = launchApp()
+        openCompletedDemoRecord(in: app)
+        app.scrollViews.firstMatch.swipeUp()
+        let notes = app.textViews.firstMatch
+        XCTAssertTrue(notes.waitForExistence(timeout: 2))
+        notes.tap()
+        notes.typeText("不保存的备注")
+        XCTAssertEqual(notes.value as? String, "不保存的备注")
+
+        app.buttons["prototype.back"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+
+        XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 2))
+        let reopenedValue = try XCTUnwrap(app.textViews.firstMatch.value as? String)
+        XCTAssertNotEqual(reopenedValue, "不保存的备注")
+    }
+
+    @MainActor
+    func test_beanCardLongPress_showsInCardManagementMenu() {
+        let app = launchApp()
+        createBean(name: "瑰夏", in: app)
+        let card = app.buttons.containing(.staticText, identifier: "瑰夏").firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 3))
+
+        card.press(forDuration: 0.55)
+
+        let menu = app.descendants(matching: .any)["bean.card.actions"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 2))
+        XCTAssertTrue(menu.buttons["编辑"].exists)
+        XCTAssertTrue(menu.buttons["喝完"].exists)
+        XCTAssertTrue(menu.buttons["喜欢"].exists)
+        XCTAssertTrue(menu.buttons["删除瑰夏"].exists)
+        XCTAssertTrue(menu.buttons["取消"].exists)
+        capture("beans-card-actions")
+    }
+
+    @MainActor
+    func test_beanCardFavorite_keepsManagementMenuOpen() {
+        let app = launchApp()
+        createBean(name: "瑰夏", in: app)
+        let card = app.buttons.containing(.staticText, identifier: "瑰夏").firstMatch
+        card.press(forDuration: 0.55)
+        let menu = app.descendants(matching: .any)["bean.card.actions"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 2))
+
+        menu.buttons["喜欢"].tap()
+
+        XCTAssertTrue(menu.exists)
+        XCTAssertTrue(menu.buttons["已喜欢"].waitForExistence(timeout: 2))
+        menu.buttons["取消"].tap()
+        XCTAssertFalse(menu.exists)
+    }
+
+    @MainActor
+    func test_beanRating_tasteDimensionsDefaultUnselectedAndSelectExactlyOne() {
+        let app = launchApp()
+        createBean(name: "瑰夏", in: app)
+        app.buttons.containing(.staticText, identifier: "瑰夏").firstMatch.tap()
+        app.buttons["评分"].tap()
+
+        XCTAssertTrue(app.staticTexts["瑰夏"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["保存评价"].isEnabled)
+        for dimension in ["acidity", "sweetness", "bitterness", "astringency"] {
+            for value in 1...5 {
+                let button = app.buttons["taste.\(dimension).\(value)"]
+                XCTAssertTrue(button.waitForExistence(timeout: 2))
+                XCTAssertFalse(button.isSelected)
+            }
+        }
+        app.buttons["taste.acidity.3"].tap()
+        XCTAssertTrue(app.buttons["taste.acidity.3"].isSelected)
+        XCTAssertFalse(app.buttons["taste.acidity.1"].isSelected)
+        app.buttons["bean.overall.4"].tap()
+        XCTAssertTrue(app.buttons["保存评价"].isEnabled)
+    }
+
+    @MainActor
+    func test_beanForm_offersOptionalLocalPhotoInput() {
+        let app = launchApp()
+        app.buttons["nav.beans"].tap()
+        app.buttons["新建豆子"].tap()
+
+        XCTAssertTrue(app.buttons["拍照或上传照片（可选）"].waitForExistence(timeout: 3))
+    }
+
+    @MainActor
+    func test_beanEditor_showsPrototypeLabelsAndFinishedExplanation() {
+        let app = launchApp()
+        createBean(name: "瑰夏", in: app)
+        app.buttons.containing(.staticText, identifier: "瑰夏").firstMatch.press(forDuration: 0.55)
+        let menu = app.descendants(matching: .any)["bean.card.actions"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 2))
+
+        menu.buttons["编辑"].tap()
+
+        XCTAssertTrue(app.staticTexts["豆名"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["烘焙商（选填）"].exists)
+        XCTAssertTrue(app.staticTexts["开启后，新建研磨配置默认隐藏这款豆子"].exists)
+        XCTAssertTrue(app.buttons["保存修改"].exists)
+    }
+
+    @MainActor
+    func test_beanRating_showsPrototypeTasteExplanations() {
+        let app = launchApp()
+        createBean(name: "瑰夏", in: app)
+        app.buttons.containing(.staticText, identifier: "瑰夏").firstMatch.tap()
+        app.buttons["评分"].tap()
+
+        XCTAssertTrue(app.staticTexts["这包豆子的味道怎么样？"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["0 / 5"].exists)
+        for note in ["明亮、柔和的酸感", "甜感与回甘", "苦感的明显程度", "口腔中的收敛感"] {
+            XCTAssertTrue(app.staticTexts[note].exists)
+        }
+    }
+
+    @MainActor
+    func test_beanForm_showsPrototypeLabelsAndSaveAction() {
+        let app = launchApp()
+        app.buttons["nav.beans"].tap()
+        app.buttons["新建豆子"].tap()
+
+        XCTAssertTrue(app.staticTexts["保存后可在研磨配置中关联，每份配置可关联多款豆子"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["豆名"].exists)
+        XCTAssertTrue(app.staticTexts["烘焙商（选填）"].exists)
+        XCTAssertTrue(app.buttons["保存豆子"].exists)
+    }
+
+    @MainActor
+    func test_newBeanSave_returnsToListAndShowsConfirmation() {
+        let app = launchApp()
+        app.buttons["nav.beans"].tap()
+        app.buttons["新建豆子"].tap()
+        let field = app.textFields["豆子名称"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        field.tap()
+        field.typeText("瑰夏")
+
+        app.buttons["保存豆子"].tap()
+
+        XCTAssertTrue(app.staticTexts["豆子已保存"].waitForExistence(timeout: 3))
+        capture("bean-save-confirmation")
+        XCTAssertTrue(app.descendants(matching: .any)["screen.beans"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["瑰夏"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["保存豆子"].exists)
+    }
+
+    @MainActor
+    func test_beanCards_matchPrototypeGeometry() {
+        let app = launchApp()
+        createBean(name: "瑰夏", in: app)
+        createBean(name: "耶加", in: app)
+        createBean(name: "肯尼亚", in: app)
+
+        let first = app.buttons.containing(.staticText, identifier: "瑰夏").firstMatch
+        let second = app.buttons.containing(.staticText, identifier: "耶加").firstMatch
+        let third = app.buttons.containing(.staticText, identifier: "肯尼亚").firstMatch
+        let photo = app.descendants(matching: .any)["bean.photo"].firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 3))
+        XCTAssertEqual(photo.frame.width, first.frame.width, accuracy: 1, "照片区齐边，不留卡片内边距")
+        XCTAssertGreaterThan(photo.frame.height, 150, "原型比例基础上适度加高")
+        XCTAssertEqual(second.frame.minX - first.frame.maxX, 12, accuracy: 1, "双列横向间距")
+        XCTAssertEqual(third.frame.minY - first.frame.maxY, 12, accuracy: 1, "同列纵向间距")
+        capture("beans-prototype-cards")
+    }
+
+    @MainActor
+    func test_beanPhotoInput_offersCameraAndPhotoLibrary() {
+        let app = launchApp()
+        app.buttons["nav.beans"].tap()
+        app.buttons["新建豆子"].tap()
+        let input = app.buttons["拍照或上传照片（可选）"]
+        XCTAssertTrue(input.waitForExistence(timeout: 3))
+
+        input.tap()
+
+        XCTAssertTrue(app.buttons["拍照"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["从照片图库选择"].exists)
+    }
+
+    @MainActor
+    func test_beanCardManagementMenu_closesWhenTappingOutside() {
+        let app = launchApp()
+        createBean(name: "瑰夏", in: app)
+        app.buttons.containing(.staticText, identifier: "瑰夏").firstMatch.press(forDuration: 0.55)
+        let menu = app.descendants(matching: .any)["bean.card.actions"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 2))
+
+        app.staticTexts["想喝哪种豆子？"].tap()
+
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 2))
+    }
+
+    @MainActor
+    func test_beanDetail_listsLinkedProfileWithDrinkName() {
+        let app = launchApp()
+        createBean(name: "瑰夏", in: app)
+        app.buttons.containing(.staticText, identifier: "瑰夏").firstMatch.tap()
+        app.buttons["关联研磨配置"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁：拿铁标准").firstMatch.tap()
+
+        XCTAssertTrue(app.staticTexts["拿铁：拿铁标准"].waitForExistence(timeout: 2))
+    }
+
+    @MainActor
+    func test_beanDetail_withoutLinks_showsPrototypeEmptyState() {
+        let app = launchApp()
+        createBean(name: "瑰夏", in: app)
+
+        app.buttons.containing(.staticText, identifier: "瑰夏").firstMatch.tap()
+
+        XCTAssertTrue(app.staticTexts["还没有关联配置"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["从已有研磨配置中选择，不能在这里新建配置。"].exists)
+    }
+
+    @MainActor
+    func test_beanSearch_closeHidesSearchAndClearsQuery() {
+        let app = launchApp()
+        app.buttons["nav.beans"].tap()
+        pullToSearch(in: app)
+        capture("beans-search-open")
+        let field = app.textFields["搜索豆子或饮品名"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        field.tap()
+        field.typeText("瑰夏")
+
+        app.buttons["关闭搜索"].tap()
+
+        XCTAssertTrue(field.waitForNonExistence(timeout: 2))
+        pullToSearch(in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertEqual(field.value as? String, "搜索豆子或饮品名")
+    }
+
+    @MainActor
+    func test_beanProfilePicker_closesAfterSelection() {
+        let app = launchApp()
+        createBean(name: "瑰夏", in: app)
+        app.buttons.containing(.staticText, identifier: "瑰夏").firstMatch.tap()
+        app.buttons["关联研磨配置"].tap()
+
+        app.buttons.containing(.staticText, identifier: "拿铁：拿铁标准").firstMatch.tap()
+
+        XCTAssertTrue(app.staticTexts["拿铁：拿铁标准"].waitForExistence(timeout: 2))
+        XCTAssertFalse(app.buttons["完成"].exists)
+    }
+
+    @MainActor
+    func test_beanDetailLinkedProfile_opensItsParameters() {
+        let app = launchApp()
+        createBean(name: "瑰夏", in: app)
+        app.buttons.containing(.staticText, identifier: "瑰夏").firstMatch.tap()
+        app.buttons["关联研磨配置"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁：拿铁标准").firstMatch.tap()
+
+        app.staticTexts["拿铁：拿铁标准"].tap()
+
+        XCTAssertTrue(app.staticTexts["研磨参数"].waitForExistence(timeout: 2))
+    }
+
+    @MainActor
+    private func createBean(name: String, in app: XCUIApplication) {
+        app.buttons["nav.beans"].tap()
+        app.buttons["新建豆子"].tap()
+        let field = app.textFields["豆子名称"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        field.tap()
+        field.typeText(name)
+        app.buttons["保存豆子"].tap()
+        XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 3))
+    }
+
+    @MainActor
+    private func pullToSearch(in app: XCUIApplication) {
+        let scroll = app.scrollViews.firstMatch
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05))
+        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+        start.press(forDuration: 0.05, thenDragTo: end)
+    }
+
+    @MainActor
+    private func openCompletedDemoRecord(in app: XCUIApplication) {
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
+        XCTAssertTrue(app.staticTexts["研磨参数已装填"].waitForExistence(timeout: 5))
+        let handle = app.descendants(matching: .any)["slide.start.handle"]
+        let track = app.descendants(matching: .any)["slide.start.track"]
+        handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.1,
+            thenDragTo: track.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5))
+        )
+        XCTAssertTrue(app.staticTexts["研磨中"].waitForExistence(timeout: 5))
+        app.buttons["停止研磨"].tap()
+        app.descendants(matching: .any)["prototype.confirmation"].buttons["停止研磨"].tap()
+        XCTAssertTrue(app.staticTexts["补录本次研磨"].waitForExistence(timeout: 3))
+        let skip = app.buttons["跳过"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 3))
+        skip.tap()
+        XCTAssertTrue(skip.waitForNonExistence(timeout: 3), "等待补录弹层完全关闭")
+        XCTAssertTrue(app.staticTexts["记录详情"].waitForExistence(timeout: 3))
+    }
+
+    @MainActor
+    private func createDrink(name: String, in app: XCUIApplication) {
+        app.buttons["新建饮品"].tap()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        field.tap()
+        field.typeText(name)
+        app.buttons["保存饮品"].tap()
+        XCTAssertTrue(app.buttons["新建研磨配置"].waitForExistence(timeout: 3))
+        app.buttons["prototype.back"].tap()
+        XCTAssertTrue(app.buttons["新建饮品"].waitForExistence(timeout: 3))
+    }
+
+    @MainActor
+    private func assertTypeControlsAbsent(in app: XCUIApplication) {
+        XCTAssertFalse(app.staticTexts["类型"].exists)
+        for type in ["espresso", "pourover", "coldBrew", "other"] {
+            XCTAssertFalse(
+                app.buttons["drink.type.\(type)"].exists,
+                "新建/编辑饮品不应出现原型之外的类型控件 \(type)"
+            )
+        }
+    }
+
+    @MainActor
+    private func replaceText(in field: XCUIElement, with text: String) {
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        let current = (field.value as? String) ?? ""
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+        field.typeText(text)
+    }
+
+    @MainActor
+    private func openReadyForStart(in app: XCUIApplication) {
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
+        XCTAssertTrue(app.staticTexts["磨豆机已准备好"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func launchApp(onboarding: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory"]
+        if onboarding { app.launchArguments.append("-ui-testing-onboarding") }
+        app.launch()
+        return app
+    }
+
+    @MainActor
+    private func capture(_ name: String) {
+        let screenshot = XCUIScreen.main.screenshot()
+        try? screenshot.pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/bochoy-ui-\(name).png"))
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

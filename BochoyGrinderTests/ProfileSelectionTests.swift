@@ -44,7 +44,7 @@ final class ProfileSelectionTests: XCTestCase {
 
     func test_saveConfig_writesToSelectedProfile_notPrevious() throws {
         let other = makeProfile(name: "深烘", drink: model.drink, grind: 500)
-        let previous = model.profile
+        let previous: GrindProfile = model.profile
         model.selectProfile(other, drink: model.drink)
 
         model.editState.editingParameters.grind = 555
@@ -73,6 +73,82 @@ final class ProfileSelectionTests: XCTestCase {
         XCTAssertEqual(model.sessionConfig.bagNames, ["耶加"], "建档快照需要豆名")
         XCTAssertEqual(model.sessionConfig.referenceDose, 15)
         XCTAssertEqual(model.currentTitle, "手冲 · 夏季方案")
+    }
+
+    func test_reselectCurrent_afterDeletingSelectedProfile_clearsSelection() {
+        let selected: GrindProfile = model.profile
+        LibraryStore(context: model.context).deleteProfile(selected)
+
+        model.reselectCurrent()
+
+        XCTAssertNil(model.profile)
+    }
+
+    func test_realEmptyLibrary_doesNotCreateSampleDrinkOrProfile() throws {
+        let empty = try ModelContainer(
+            for: Drink.self, GrindProfile.self, GrindRecord.self, Bean.self, Grinder.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+
+        let realModel = AppModel(mode: .real, container: empty)
+
+        XCTAssertNil(realModel.drink)
+        XCTAssertNil(realModel.profile)
+        XCTAssertEqual(try ModelContext(empty).fetchCount(FetchDescriptor<Drink>()), 0)
+        XCTAssertEqual(try ModelContext(empty).fetchCount(FetchDescriptor<GrindProfile>()), 0)
+    }
+
+    func test_realExistingLibrary_selectsUserDataWithoutCreatingSamples() throws {
+        let existing = try ModelContainer(
+            for: Drink.self, GrindProfile.self, GrindRecord.self, Bean.self, Grinder.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = ModelContext(existing)
+        let drink = Drink(name: "我的饮品", type: .other, sortOrder: 0)
+        let profile = GrindProfile(
+            name: "我的配置", drinkId: drink.id, beanIds: [], grinderId: nil,
+            dose: 18, grind: 700, motor: 1000, feed: 70
+        )
+        context.insert(drink)
+        context.insert(profile)
+        try context.save()
+
+        let realModel = AppModel(mode: .real, container: existing)
+
+        XCTAssertEqual(realModel.drink.id, drink.id)
+        XCTAssertEqual(realModel.profile.id, profile.id)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<Drink>()), 1)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<GrindProfile>()), 1)
+    }
+
+    func test_selectProfile_loadsSavedLocalCountdown() {
+        let other = makeProfile(name: "深烘", drink: model.drink, grind: 500)
+        other.localCountdownSeconds = 14.5
+
+        model.selectProfile(other, drink: model.drink)
+
+        XCTAssertEqual(model.editState.editingCountdownSeconds, 14.5)
+        XCTAssertEqual(model.editState.savedCountdownSeconds, 14.5)
+    }
+
+    func test_selectLegacyHandPourProfile_usesFifteenSecondDefaultCountdown() {
+        let handPour = Drink(name: "周末手冲", type: .other, sortOrder: 2)
+        let other = makeProfile(name: "旧配置", drink: handPour, grind: 500)
+        other.localCountdownSeconds = nil
+
+        model.selectProfile(other, drink: handPour)
+
+        XCTAssertEqual(model.editState.editingCountdownSeconds, 15)
+    }
+
+    func test_saveConfig_persistsLocalCountdown() {
+        let other = makeProfile(name: "深烘", drink: model.drink, grind: 500)
+        model.selectProfile(other, drink: model.drink)
+        model.editState.editingCountdownSeconds = 14.5
+
+        model.saveConfig()
+
+        XCTAssertEqual(other.localCountdownSeconds, 14.5)
     }
 
     func test_linkBeanToCurrentProfile_updatesSessionContext() {

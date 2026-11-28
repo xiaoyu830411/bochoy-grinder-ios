@@ -31,6 +31,53 @@ final class PushVerificationTests: XCTestCase {
         XCTAssertEqual(snapshot.feed, 88)
     }
 
+    func test_verifiedPush_waits300MillisecondsThenRereadsAllThreeSettings() async throws {
+        let fake = FakeTransport()
+        await fake.setReadValues([.servoAngle: 0, .motorRPM: 0, .feedRPM: 0])
+        await fake.setOnWrite { characteristic, _ in
+            guard characteristic == .feedRPM else { return }
+            Task {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+            }
+        }
+        let sut = GrinderController(transport: fake)
+        let clock = ContinuousClock()
+        let started = clock.now
+        do {
+            try await sut.pushAllAndVerify(grind: 830, motor: 1200, feed: 88)
+        } catch {
+            XCTFail("旧值只出现在第一组回读时，必须在300ms后重读三项而不是立即失败：\(error)")
+            return
+        }
+        let elapsed = started.duration(to: clock.now)
+        XCTAssertGreaterThanOrEqual(elapsed, .milliseconds(280))
+        XCTAssertLessThan(elapsed, .seconds(3))
+        let ops = await fake.snapshotOps()
+        XCTAssertEqual(ops, [
+            .write(.targetAngle, 830), .write(.bootSign, apply),
+            .write(.motorRPM, 1200), .write(.feedRPM, 88),
+            .read(.servoAngle), .read(.motorRPM), .read(.feedRPM),
+            .read(.servoAngle), .read(.motorRPM), .read(.feedRPM)
+        ])
+    }
+
+    func test_verifiedPush_stopsPollingAtThreeSecondDeadline() async {
+        let fake = FakeTransport()
+        await fake.setReadValues([.servoAngle: 0, .motorRPM: 1200, .feedRPM: 88])
+        let sut = GrinderController(transport: fake)
+        let clock = ContinuousClock()
+        let started = clock.now
+        do {
+            try await sut.pushAllAndVerify(grind: 830, motor: 1200, feed: 88)
+            XCTFail("三项始终未全部到位时必须失败")
+        } catch {
+            let elapsed = started.duration(to: clock.now)
+            XCTAssertGreaterThanOrEqual(elapsed, .milliseconds(2_900), "不得在第一组旧值时提前失败")
+            XCTAssertLessThan(elapsed, .seconds(5), "不得无限轮询")
+        }
+    }
+
     func test_verifiedPush_throwsNotInPlace_whenServoMismatch() async {
         let fake = FakeTransport()
         // 模拟器 applyStall：目标值写入成功，但当前研磨度未到位

@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-/// 饮品类型（DECISIONS.md §3）：显式选择，禁止名称嗅探。
+/// 旧数据的饮品类型仅为兼容保留；界面只编辑名称，不再要求选择类型。
 enum DrinkType: String, CaseIterable, Sendable {
     case espresso, pourover, coldBrew, other
 }
@@ -38,11 +38,14 @@ final class GrindProfile {
     var grind: Int
     var motor: Int
     var feed: Int
+    /// 旧数据为空时按饮品名称读取默认值；不进入 BLE 参数。
+    var localCountdownSeconds: Double?
     var createdAt: Date
 
     init(
         id: UUID = UUID(), name: String, drinkId: UUID?, beanIds: [UUID],
-        grinderId: UUID?, dose: Double?, grind: Int, motor: Int, feed: Int
+        grinderId: UUID?, dose: Double?, grind: Int, motor: Int, feed: Int,
+        localCountdownSeconds: Double? = nil
     ) {
         self.id = id
         self.name = name
@@ -53,6 +56,7 @@ final class GrindProfile {
         self.grind = grind
         self.motor = motor
         self.feed = feed
+        self.localCountdownSeconds = localCountdownSeconds
         self.createdAt = Date()
     }
 }
@@ -84,6 +88,8 @@ final class GrindRecord {
     var grind: Int?
     var motor: Int?
     var feed: Int?
+    /// 本次实际使用的本机倒计时快照；不进入 BLE 参数。
+    var localCountdownSeconds: Double?
 
     // 补录：一律留空待填，不用参考豆重预填（ADR 0006）
     var beanWeight: Double?
@@ -106,7 +112,7 @@ final class GrindRecord {
         startedAt: Date, endedAt: Date,
         configId: UUID?, configName: String?, drinkName: String?,
         bagIds: [UUID], bagNames: [String], grinderName: String?,
-        grind: Int?, motor: Int?, feed: Int?
+        grind: Int?, motor: Int?, feed: Int?, localCountdownSeconds: Double? = nil
     ) {
         self.id = id
         self.originRaw = origin.rawValue
@@ -122,6 +128,7 @@ final class GrindRecord {
         self.grind = grind
         self.motor = motor
         self.feed = feed
+        self.localCountdownSeconds = localCountdownSeconds
         self.pending = true
     }
 

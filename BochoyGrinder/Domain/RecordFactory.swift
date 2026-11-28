@@ -23,6 +23,7 @@ enum RecordFactory {
     static func makeRecord(
         from summary: SessionSummary,
         parameters: GrindParameters?,
+        localCountdownSeconds: Double = 12,
         context: ConfigContext
     ) -> GrindRecord {
         GrindRecord(
@@ -33,7 +34,8 @@ enum RecordFactory {
             bagIds: context.bagIds, bagNames: context.bagNames, grinderName: context.grinderName,
             grind: parameters.map { Int($0.grind) },
             motor: parameters.map { Int($0.motor) },
-            feed: parameters.map { Int($0.feed) }
+            feed: parameters.map { Int($0.feed) },
+            localCountdownSeconds: LocalCountdown.normalizedDuration(localCountdownSeconds)
         )
     }
 

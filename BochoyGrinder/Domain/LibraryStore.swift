@@ -28,6 +28,50 @@ struct LibraryStore {
         }
     }
 
+    func updateBean(_ bean: Bean, name: String, roaster: String, isFinished: Bool) {
+        bean.name = name
+        bean.roaster = roaster
+        bean.isFinished = isFinished
+        try? context.save()
+    }
+
+    func updateBeanPhoto(_ bean: Bean, data: Data, in directory: URL) {
+        guard let path = BeanPhotoStore.save(data: data, beanID: bean.id, in: directory) else { return }
+        bean.photoPath = path
+        try? context.save()
+    }
+
+    func rateBean(
+        _ bean: Bean, overall: Int, acidity: Int, sweetness: Int, bitterness: Int, astringency: Int
+    ) {
+        bean.rating = overall
+        bean.acidity = acidity
+        bean.sweetness = sweetness
+        bean.bitterness = bitterness
+        bean.astringency = astringency
+        try? context.save()
+    }
+
+    static func searchBeans(
+        _ beans: [Bean], query: String,
+        profiles: [GrindProfile] = [], drinks: [Drink] = []
+    ) -> [Bean] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return beans }
+        let drinksByID = Dictionary(uniqueKeysWithValues: drinks.map { ($0.id, $0) })
+        return beans.filter { bean in
+            bean.name.localizedCaseInsensitiveContains(needle)
+                || bean.roaster.localizedCaseInsensitiveContains(needle)
+                || profiles.contains { profile in
+                    guard profile.beanIds.contains(bean.id),
+                          let drinkID = profile.drinkId,
+                          let drink = drinksByID[drinkID]
+                    else { return false }
+                    return drink.name.localizedCaseInsensitiveContains(needle)
+                }
+        }
+    }
+
     func toggleFavorite(_ bean: Bean) {
         bean.isFavorite.toggle()
         try? context.save()
@@ -59,6 +103,35 @@ struct LibraryStore {
         return drink
     }
 
+    func moveDrinks(_ drinks: [Drink], fromOffsets source: IndexSet, toOffset destination: Int) {
+        var reordered = drinks
+        reordered.move(fromOffsets: source, toOffset: destination)
+        for (index, drink) in reordered.enumerated() { drink.sortOrder = index }
+        try? context.save()
+    }
+
+    func applyDrinkOrder(_ drinks: [Drink], orderedIDs: [UUID]) {
+        for drink in drinks {
+            guard let index = orderedIDs.firstIndex(of: drink.id) else { continue }
+            drink.sortOrder = index
+        }
+        try? context.save()
+    }
+
+    func drinkNameExists(_ name: String, excluding excludedID: UUID? = nil) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let drinks = (try? context.fetch(FetchDescriptor<Drink>())) ?? []
+        return drinks.contains { drink in
+            drink.id != excludedID
+                && drink.name.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
+        }
+    }
+
+    func renameDrink(_ drink: Drink, to newName: String) {
+        drink.name = newName
+        try? context.save()
+    }
+
     /// 删除饮品：级联删除其配置；历史记录以快照保留（DECISIONS §3）。
     func deleteDrink(_ drink: Drink) {
         let profiles = (try? context.fetch(FetchDescriptor<GrindProfile>())) ?? []
@@ -71,18 +144,32 @@ struct LibraryStore {
 
     // MARK: - 配置
 
-    /// 类型驱动的默认参数建议（DECISIONS §3）。当前各类型统一取值，
-    /// 待真实 Dial-in 数据积累后再按类型分化；不沿用原型的名称嗅探与旧参数体系。
-    static func defaultParameters(for type: DrinkType) -> (grind: Int, motor: Int, feed: Int, dose: Double) {
+    /// 所有饮品共用设备原生默认参数；旧数据类型不参与计算。
+    static func defaultParameters() -> (grind: Int, motor: Int, feed: Int, dose: Double) {
         (830, 1200, 88, 18)
     }
 
     @discardableResult
     func addProfile(name: String, to drink: Drink) -> GrindProfile {
-        let suggestion = Self.defaultParameters(for: drink.type)
+        let suggestion = Self.defaultParameters()
         let profile = GrindProfile(
             name: name, drinkId: drink.id, beanIds: [], grinderId: nil,
-            dose: suggestion.dose, grind: suggestion.grind, motor: suggestion.motor, feed: suggestion.feed
+            dose: suggestion.dose, grind: suggestion.grind, motor: suggestion.motor, feed: suggestion.feed,
+            localCountdownSeconds: LocalCountdown.defaultDuration(forDrinkName: drink.name)
+        )
+        context.insert(profile)
+        try? context.save()
+        return profile
+    }
+
+    @discardableResult
+    func addProfile(_ draft: NewProfileDraft, to drink: Drink) -> GrindProfile {
+        let profile = GrindProfile(
+            name: draft.name, drinkId: drink.id, beanIds: draft.beanIDs,
+            grinderId: draft.grinderID, dose: ReferenceDose.normalized(draft.dose),
+            grind: Int(draft.parameters.grind), motor: Int(draft.parameters.motor),
+            feed: Int(draft.parameters.feed),
+            localCountdownSeconds: LocalCountdown.normalizedDuration(draft.countdownSeconds)
         )
         context.insert(profile)
         try? context.save()
@@ -106,6 +193,13 @@ struct LibraryStore {
         try? context.save()
     }
 
+    // MARK: - 记录
+
+    func deleteRecord(_ record: GrindRecord) {
+        context.delete(record)
+        try? context.save()
+    }
+
     // MARK: - 磨豆机
 
     @discardableResult
@@ -114,6 +208,11 @@ struct LibraryStore {
         context.insert(grinder)
         try? context.save()
         return grinder
+    }
+
+    func renameGrinder(_ grinder: Grinder, to newName: String) {
+        grinder.name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        try? context.save()
     }
 
     /// 解绑只移除登记；历史记录的设备名快照保留。
