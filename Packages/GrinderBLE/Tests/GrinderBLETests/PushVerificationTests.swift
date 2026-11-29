@@ -14,6 +14,7 @@ final class PushVerificationTests: XCTestCase {
         try await sut.pushAllAndVerify(grind: 830, motor: 1200, feed: 88)
         let ops = await fake.snapshotOps()
         XCTAssertEqual(ops, [
+            .read(.systemState),
             .write(.targetAngle, 830), .write(.bootSign, apply),
             .write(.motorRPM, 1200), .write(.feedRPM, 88),
             .read(.servoAngle), .read(.motorRPM), .read(.feedRPM)
@@ -55,6 +56,7 @@ final class PushVerificationTests: XCTestCase {
         XCTAssertLessThan(elapsed, .seconds(3))
         let ops = await fake.snapshotOps()
         XCTAssertEqual(ops, [
+            .read(.systemState),
             .write(.targetAngle, 830), .write(.bootSign, apply),
             .write(.motorRPM, 1200), .write(.feedRPM, 88),
             .read(.servoAngle), .read(.motorRPM), .read(.feedRPM),
@@ -128,6 +130,7 @@ final class PushVerificationTests: XCTestCase {
         await XCTAssertThrowsErrorAsync(try await sut.pushAllAndVerify(grind: 830, motor: 1200, feed: 88))
         let ops = await fake.snapshotOps()
         XCTAssertEqual(ops, [
+            .read(.systemState),
             .write(.targetAngle, 830), .write(.bootSign, apply), .write(.motorRPM, 1200)
         ], "写阶段失败即中断，不进入回读（§8 部分成功不回滚）")
     }

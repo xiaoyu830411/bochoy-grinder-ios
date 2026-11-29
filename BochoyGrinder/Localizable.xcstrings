@@ -2657,6 +2657,74 @@
         }
       }
     },
+    "ready.syncingHeading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing Grinder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在准备磨豆机"
+          }
+        }
+      }
+    },
+    "ready.syncingHint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking the grinder connection and grind parameters. Please wait."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检查设备连接与研磨参数，请稍候。"
+          }
+        }
+      }
+    },
+    "ready.syncFailedHeading": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Sync Failed" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "同步失败" } }
+      }
+    },
+    "ready.syncFailedHint": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Check the grinder connection and parameters, then retry." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "请检查设备连接与研磨参数后重试。" } }
+      }
+    },
+    "ready.resync": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Sync Again" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "重新同步" } }
+      }
+    },
+    "ready.resyncRequired": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Connection restored. Tap Sync Again to resend the same parameters." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "连接已恢复，请点“重新同步”再次发送相同参数。" } }
+      }
+    },
+    "grinder.busy": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Grinder Busy" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "磨豆机正在忙" } }
+      }
+    },
+    "ready.busyHint": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Wait for the current grind to finish, then try again." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "请等待当前研磨结束后再启动。" } }
+      }
+    },
     "ready.heading": {
       "localizations": {
         "en": {
@@ -2678,13 +2746,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The grinder will not run until you start."
+            "value": "Slide to grind once the grinder is idle."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "启动前磨豆机不会运转"
+            "value": "设备回空闲后，主动滑动才会开始磨豆"
           }
         }
       }
@@ -2713,8 +2781,20 @@
     },
     "ready.preparing": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Connecting…" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "正在建立连接…" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Synchronizing and verifying parameters…" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "正在同步并校验参数…" } }
+      }
+    },
+    "ready.parameterAdjusting": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Adjusting grind setting…" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "正在调整研磨度" } }
+      }
+    },
+    "ready.statePending": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Device state needs confirmation" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "设备状态待确认" } }
       }
     },
     "ready.deviceReady": {
@@ -4095,6 +4175,326 @@
           "stringUnit": {
             "state": "translated",
             "value": "秒"
+          }
+        }
+      }
+    },
+    "drinks.icon.change": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Drink Image"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更改饮品图片"
+          }
+        }
+      }
+    },
+    "drinks.icon.library": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Drink Image"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择饮品图片"
+          }
+        }
+      }
+    },
+    "drinks.icon.photoLibrary": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photo Library"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从相册选择"
+          }
+        }
+      }
+    },
+    "drinks.icon.camera": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take Photo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拍照"
+          }
+        }
+      }
+    },
+    "drinks.icon.restore": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore Default"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复默认"
+          }
+        }
+      }
+    },
+    "drinks.crop.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crop Drink Image"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "裁剪饮品图片"
+          }
+        }
+      }
+    },
+    "drinks.crop.hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move and pinch to adjust the square crop."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移动并双指缩放，调整方形裁剪范围。"
+          }
+        }
+      }
+    },
+    "drinks.crop.confirm": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Image"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用图片"
+          }
+        }
+      }
+    },
+    "iced-americano": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Iced Americano"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冰美式咖啡"
+          }
+        }
+      }
+    },
+    "iced-latte": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Iced Latte"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冰拿铁"
+          }
+        }
+      }
+    },
+    "iced-lemon-tea": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Iced Lemon Tea"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冰柠红茶"
+          }
+        }
+      }
+    },
+    "flat-white": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flat White"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "馥芮白"
+          }
+        }
+      }
+    },
+    "caramel-macchiato": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caramel Macchiato"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "焦糖玛奇朵"
+          }
+        }
+      }
+    },
+    "cappuccino": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cappuccino"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卡布奇诺"
+          }
+        }
+      }
+    },
+    "cold-brew": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cold Brew"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冷萃咖啡"
+          }
+        }
+      }
+    },
+    "mocha": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mocha"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "摩卡咖啡"
+          }
+        }
+      }
+    },
+    "latte": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latte"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拿铁咖啡"
+          }
+        }
+      }
+    },
+    "hot-americano": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hot Americano"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "热美式咖啡"
+          }
+        }
+      }
+    },
+    "espresso": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espresso"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "意式浓缩咖啡"
+          }
+        }
+      }
+    },
+    "bubble-milk-tea": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bubble Milk Tea"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "珍珠奶茶"
           }
         }
       }

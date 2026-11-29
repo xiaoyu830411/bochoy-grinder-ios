@@ -56,13 +56,17 @@ final class PairedGrinderTests: XCTestCase {
         let fake = try XCTUnwrap(fakes[firstID])
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
         await first.send(GrindParameters(grind: 830, motor: 1200, feed: 88))
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await Task.sleep(for: .milliseconds(100))
         await first.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await Task.sleep(for: .milliseconds(100))
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await Task.sleep(for: .milliseconds(150))
 
-        XCTAssertTrue(model.quickCaptureRecord === first.completedRecord)
+        let record = try XCTUnwrap(first.completedRecord)
+        XCTAssertTrue(model.quickCaptureRecord === record)
     }
 
     func test_unbindConnectedGrinder_disconnectsWithoutReconnecting() async throws {
@@ -232,6 +236,60 @@ final class PairedGrinderTests: XCTestCase {
         XCTAssertEqual(fakes.count, 2, "断线后必须创建新的 transport，不能复用已关闭的通知流")
         XCTAssertTrue(model.isConnected(to: id))
         XCTAssertEqual(model.coordinator(for: id)?.systemState, .idle, "重连后重新初始化和读取状态")
+    }
+
+    func test_reconnectDuringPreparation_requiresManualRetryToResendSameSnapshot() async throws {
+        var fakes: [FakeTransport] = []
+        model = AppModel(
+            mode: .demo, container: model.container, deviceConnector: { _ in },
+            transportFactory: { _ in
+                let fake = FakeTransport()
+                fakes.append(fake)
+                return fake
+            },
+            reconnectDelay: { _ in .milliseconds(10) }
+        )
+        let id = UUID()
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: id, name: "CRYSTAL-A12", rssi: -42), name: "吧台磨"
+        )
+        let parameters = GrindParameters(grind: 830, motor: 1200, feed: 88)
+        let disconnected = try XCTUnwrap(model.coordinator(for: id))
+        await fakes[0].setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await disconnected.send(parameters, localCountdownSeconds: 14.5)
+
+        await fakes[0].reset()
+        try await Task.sleep(for: .milliseconds(400))
+
+        XCTAssertEqual(fakes.count, 2)
+        let reconnected = try XCTUnwrap(model.coordinator(for: id))
+        XCTAssertFalse(reconnected === disconnected)
+        XCTAssertEqual(reconnected.pushedParameters, parameters)
+        XCTAssertEqual(reconnected.pushedCountdownSeconds, 14.5)
+        guard case .failure = reconnected.phase else {
+            return XCTFail("重连后必须等待手动重新同步，不能直接恢复可启动状态")
+        }
+        let writesBeforeRetry = await fakes[1].snapshotOps().filter {
+            if case .write = $0 { true } else { false }
+        }
+        XCTAssertTrue(writesBeforeRetry.isEmpty, "重连和恢复准备快照不得自动写入参数或启动")
+
+        await fakes[1].setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await reconnected.retryPreparation()
+        await fakes[1].simulateNotification(characteristic: .systemState, value: 1)
+        await fakes[1].simulateNotification(characteristic: .systemState, value: 0)
+        try await Task.sleep(for: .milliseconds(100))
+
+        XCTAssertEqual(reconnected.phase, .readyToStart(parameters))
+        XCTAssertEqual(reconnected.pushedCountdownSeconds, 14.5)
+        let retriedWrites = await fakes[1].snapshotOps().compactMap { operation -> FakeTransport.Op? in
+            guard case .write = operation else { return nil }
+            return operation
+        }
+        XCTAssertEqual(retriedWrites, [
+            .write(.targetAngle, 830), .write(.bootSign, 5),
+            .write(.motorRPM, 1200), .write(.feedRPM, 88)
+        ])
     }
 
     func test_manualDisconnect_doesNotAutomaticallyReconnect() async throws {

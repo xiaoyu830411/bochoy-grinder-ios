@@ -198,10 +198,7 @@ private struct DrinkHomeRow: View {
             .accessibilityHidden(!isOpen && interaction.mode != .swiping)
 
             HStack(spacing: 17) {
-                Image(systemName: icon.systemName)
-                    .font(.system(size: 27))
-                    .foregroundStyle(Theme.accent)
-                    .accessibilityIdentifier("home.icon.\(icon.accessibilitySuffix)")
+                DrinkIconView(icon: drink.icon, fallback: icon)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(drink.name)
                         .font(.system(size: 21, weight: .semibold))
@@ -553,13 +550,21 @@ private struct DrinkDetailView: View {
             )
                 .padding(.horizontal, 22)
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("profiles.heading")
-                    .font(.system(size: 29, weight: .bold))
-                    .tracking(-0.6)
-                Text("profiles.subtitle")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.muted)
+            HStack(spacing: 14) {
+                DrinkIconView(
+                    icon: drink.icon,
+                    fallback: DrinkHomeIcon.kind(forName: drink.name, at: 0),
+                    size: 68,
+                    cornerRadius: 17
+                )
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("profiles.heading")
+                        .font(.system(size: 29, weight: .bold))
+                        .tracking(-0.6)
+                    Text("profiles.subtitle")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 22)
@@ -636,7 +641,9 @@ private struct DrinkDetailView: View {
         .hidesPrototypeBottomNav()
         .navigationBarHidden(true)
         .navigationDestination(item: $selectedProfile) { _ in
-            ConfigParamsView(model: model, onShowRecords: onShowRecords)
+            ConfigParamsView(model: model, onShowRecords: onShowRecords, onCancelReady: {
+                selectedProfile = nil
+            })
         }
         .navigationDestination(isPresented: $addingProfile) {
             NewProfileFlowView(
@@ -665,13 +672,14 @@ private struct DrinkDetailView: View {
     }
 }
 
-/// 新建/编辑饮品：原型命名流程，只保存名称。
+/// 新建/编辑饮品：原型命名流程，名称与图片草稿一起主动保存。
 private struct DrinkFormView: View {
     let store: LibraryStore
     let drink: Drink?
     let onDuplicate: () -> Void
     let onSaved: (Drink) -> Void
     @State private var form: DrinkFormState
+    @State private var showIconPicker = false
     @FocusState private var nameFocused: Bool
 
     init(
@@ -708,6 +716,22 @@ private struct DrinkFormView: View {
                     .padding(.top, 22)
                     .padding(.bottom, 20)
 
+                    Button { showIconPicker = true } label: {
+                        DrinkDraftIconView(
+                            draft: form.icon,
+                            resolvedIcon: form.resolvedIcon,
+                            fallback: DrinkHomeIcon.kind(forName: form.trimmedName, at: 0),
+                            size: 88,
+                            cornerRadius: 22
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("drinks.icon.change")
+                    .accessibilityIdentifier("drinks.icon.change")
+                    .padding(.bottom, 20)
+
                     Text("drinks.name.label")
                         .font(.system(size: 13, weight: .semibold))
                         .padding(.top, 5)
@@ -736,6 +760,13 @@ private struct DrinkFormView: View {
         .hidesPrototypeBottomNav()
         .navigationBarHidden(true)
         .onAppear { nameFocused = true }
+        .sheet(isPresented: $showIconPicker) {
+            DrinkDefaultImagePicker(
+                onRestore: { form.icon = .automatic },
+                onSelect: { form.icon = .bundled($0) },
+                onCustomData: { form.icon = .pendingCustom($0) }
+            )
+        }
     }
 
     private func save() {
@@ -746,16 +777,17 @@ private struct DrinkFormView: View {
         }
         let saved: Drink
         if let drink {
-            store.renameDrink(drink, to: form.trimmedName)
+            store.updateDrink(drink, name: form.trimmedName, icon: form.icon)
             saved = drink
         } else {
             saved = store.addDrink(name: form.trimmedName, type: .espresso)
+            store.updateDrink(saved, name: form.trimmedName, icon: form.icon)
         }
         onSaved(saved)
     }
 }
 
-private extension DrinkHomeIconKind {
+extension DrinkHomeIconKind {
     var systemName: String {
         switch self {
         case .coffee: "cup.and.saucer"

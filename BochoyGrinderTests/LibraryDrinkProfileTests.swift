@@ -1,5 +1,6 @@
 import XCTest
 import SwiftData
+import UIKit
 @testable import BochoyGrinder
 
 /// M2b 饮品/配置/磨豆机：名称、统一默认参数、多豆关联、级联删除与快照保留。
@@ -56,6 +57,74 @@ final class LibraryDrinkProfileTests: XCTestCase {
         store.renameDrink(drink, to: "冰滴")
 
         XCTAssertEqual(drink.type, .pourover)
+    }
+
+    func test_updateDrink_savesNameAndManualBundledIconTogether() {
+        let drink = store.addDrink(name: "旧名称", type: .espresso)
+
+        store.updateDrink(drink, name: "新名称", icon: .bundled(.mocha))
+
+        XCTAssertEqual(drink.name, "新名称")
+        XCTAssertEqual(drink.defaultIconRaw, DrinkDefaultImage.mocha.rawValue)
+    }
+
+    func test_updateDrink_restoreAutomatic_clearsManualDefaultAndRematchesName() {
+        let drink = store.addDrink(name: "旧名称", type: .espresso)
+        drink.defaultIconRaw = DrinkDefaultImage.latte.rawValue
+
+        store.updateDrink(drink, name: "冷萃", icon: .automatic)
+
+        XCTAssertNil(drink.defaultIconRaw)
+        XCTAssertEqual(drink.icon, .bundled(.coldBrew))
+    }
+
+    func test_updateDrink_pendingCustom_savesCompressedLocalJPEG() throws {
+        let drink = store.addDrink(name: "奶咖", type: .espresso)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 2_000, height: 1_000))
+        let data = try XCTUnwrap(renderer.image { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 2_000, height: 1_000))
+        }.pngData())
+
+        store.updateDrink(drink, name: "奶咖", icon: .pendingCustom(data), in: directory)
+
+        let relativePath = try XCTUnwrap(drink.customIconPath)
+        let savedData = try Data(contentsOf: directory.appendingPathComponent(relativePath))
+        let image = try XCTUnwrap(UIImage(data: savedData))
+        XCTAssertLessThanOrEqual(max(image.size.width, image.size.height), 1_024)
+        XCTAssertLessThan(savedData.count, data.count)
+    }
+
+    func test_updateDrink_restoreAutomatic_removesUnusedCustomPhoto() throws {
+        let drink = store.addDrink(name: "奶咖", type: .espresso)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fileURL = directory.appendingPathComponent("old.jpg")
+        try Data("old".utf8).write(to: fileURL)
+        drink.customIconPath = "old.jpg"
+
+        store.updateDrink(drink, name: "奶咖", icon: .automatic, in: directory)
+
+        XCTAssertNil(drink.customIconPath)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+    }
+
+    func test_updateDrink_selectBundled_removesUnusedCustomPhoto() throws {
+        let drink = store.addDrink(name: "奶咖", type: .espresso)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fileURL = directory.appendingPathComponent("old.jpg")
+        try Data("old".utf8).write(to: fileURL)
+        drink.customIconPath = "old.jpg"
+
+        store.updateDrink(drink, name: "奶咖", icon: .bundled(.latte), in: directory)
+
+        XCTAssertNil(drink.customIconPath)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
     }
 
     func test_drinkNameExists_trimsInputBeforeComparison() {
@@ -207,6 +276,20 @@ final class LibraryDrinkProfileTests: XCTestCase {
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<GrindRecord>()), 1, "历史记录以快照完整保留（DECISIONS §3）")
         XCTAssertEqual(record.drinkName, "拿铁")
         XCTAssertEqual(record.configName, "标准")
+    }
+
+    func test_deleteDrink_removesUnusedCustomPhoto() throws {
+        let drink = store.addDrink(name: "奶咖", type: .espresso)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fileURL = directory.appendingPathComponent("custom.jpg")
+        try Data("photo".utf8).write(to: fileURL)
+        drink.customIconPath = "custom.jpg"
+
+        store.deleteDrink(drink, in: directory)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
     }
 
     func test_deleteProfile_keepsRecordSnapshots() throws {

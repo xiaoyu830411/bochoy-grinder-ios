@@ -4,6 +4,7 @@ import Foundation
 ///
 /// 只有 0/1 是协议定义值。任何其他值映射为 `unknown` 并原样保留原始值；
 /// 绝不复制现有插件"非 1 即 idle"的兜底（§6.1 实现限制、§10.5）。
+/// `grinding` 是既有 API 名称；原始值 1 只表示设备运行，也可能处于 BOOT_SIGN=5 刀盘调整。
 public enum GrinderSystemState: Equatable, Sendable {
     case idle
     case grinding
@@ -23,7 +24,7 @@ public enum GrinderSystemState: Equatable, Sendable {
         self.init(rawValue: raw)
     }
 
-    /// 是否可被视为"已知的安全空闲"。仅 `idle` 为 true；研磨中与未知状态都不是（§6.1 安全联锁保守原则）。
+    /// 是否可被视为"已知的安全空闲"。仅 `idle` 为 true；设备运行与未知状态都不是（§6.1 安全联锁保守原则）。
     public var isKnownSafeIdle: Bool {
         self == .idle
     }

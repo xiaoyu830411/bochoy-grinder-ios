@@ -98,6 +98,67 @@ final class SessionTrackerTests: XCTestCase {
         ])
     }
 
+    // MARK: - BOOT_SIGN=5 刀盘调整
+
+    func test_parameterAdjustment_emitsAdjustmentEventsInsteadOfGrindSession() async throws {
+        let (tracker, fake, clock, collector) = await makeSUT()
+        await tracker.markParameterAdjustment()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        clock.now = Date(timeIntervalSince1970: 2_000)
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+
+        let events = await collector.current()
+        XCTAssertEqual(events, [
+            .parameterAdjustmentStarted(at: Date(timeIntervalSince1970: 1_000)),
+            .parameterAdjustmentCompleted(at: Date(timeIntervalSince1970: 2_000))
+        ])
+    }
+
+    func test_parameterAdjustmentCompletion_clearsContextBeforeNextPhysicalSession() async throws {
+        let (tracker, fake, clock, collector) = await makeSUT()
+        await tracker.markParameterAdjustment()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        clock.now = Date(timeIntervalSince1970: 2_000)
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+        clock.now = Date(timeIntervalSince1970: 3_000)
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        clock.now = Date(timeIntervalSince1970: 4_000)
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+
+        let events = await collector.current()
+        XCTAssertEqual(events, [
+            .parameterAdjustmentStarted(at: Date(timeIntervalSince1970: 1_000)),
+            .parameterAdjustmentCompleted(at: Date(timeIntervalSince1970: 2_000)),
+            .sessionStarted(origin: .physicalButton, at: Date(timeIntervalSince1970: 3_000)),
+            .sessionCompleted(SessionSummary(
+                origin: .physicalButton, manuallyStopped: false,
+                startedAt: Date(timeIntervalSince1970: 3_000),
+                endedAt: Date(timeIntervalSince1970: 4_000)
+            ))
+        ])
+    }
+
+    func test_cancelParameterAdjustmentBeforeStart_allowsNextPhysicalSession() async throws {
+        let (tracker, fake, _, collector) = await makeSUT()
+        await tracker.markParameterAdjustment()
+        await tracker.cancelParameterAdjustment()
+
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+
+        let events = await collector.current()
+        guard case .sessionStarted(let origin, _)? = events.first else {
+            return XCTFail("取消未开始的调整后，下一次运行应识别为物理磨豆")
+        }
+        XCTAssertEqual(origin, .physicalButton)
+    }
+
     // MARK: - 手动停止
 
     func test_manualStop_completedEventCarriesManualStopFlag() async throws {

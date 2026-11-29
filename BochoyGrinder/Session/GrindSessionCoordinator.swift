@@ -10,6 +10,7 @@ final class GrindSessionCoordinator {
 
     enum Phase: Equatable {
         case idle
+        case awaitingSync
         case sending
         case readyToStart(GrindParameters)
         case starting
@@ -25,6 +26,8 @@ final class GrindSessionCoordinator {
     private(set) var pushedParameters: GrindParameters?
     private(set) var pushedCountdownSeconds: Double?
     private var pushedContext: RecordFactory.ConfigContext?
+    private var parameterAdjustmentInProgress = false
+    private var parameterAdjustmentVerified = false
     private var physicalGrinderName: String?
     private(set) var completedRecord: GrindRecord?
     private var eventsTask: Task<Void, Never>?
@@ -34,6 +37,23 @@ final class GrindSessionCoordinator {
     private(set) var startError: String?
     private(set) var isConnected = false
     private(set) var systemState: GrinderSystemState?
+    var hasVerifiedParameters: Bool {
+        switch phase {
+        case .readyToStart, .starting: true
+        case .sending: parameterAdjustmentVerified
+        case .idle, .awaitingSync, .grinding, .failure: false
+        }
+    }
+    /// 参数已经回读一致，但 BOOT_SIGN=5 的电机调整尚未回到空闲。
+    var isParameterAdjusting: Bool {
+        if case .sending = phase { return parameterAdjustmentInProgress && parameterAdjustmentVerified }
+        return false
+    }
+    var isReadyForStart: Bool {
+        guard isConnected, systemState?.isKnownSafeIdle == true else { return false }
+        if case .readyToStart = phase { return true }
+        return false
+    }
     var deviceName: String?
     var onDisconnect: (() -> Void)?
     var onQuickCapture: ((GrindSessionCoordinator) -> Void)?
@@ -65,7 +85,7 @@ final class GrindSessionCoordinator {
         }
         stateTask = Task { @MainActor [weak self] in
             for await state in stateStream {
-                self?.systemState = state
+                self?.updateSystemState(state)
             }
         }
         systemState = await controller.snapshot.state
@@ -83,27 +103,101 @@ final class GrindSessionCoordinator {
             return
         }
         if case .grinding = phase { return }
-        guard systemState != .grinding else { return }
         phase = .sending
+        parameterAdjustmentVerified = false
+        pushedParameters = parameters
+        pushedCountdownSeconds = LocalCountdown.normalizedDuration(localCountdownSeconds)
+        pushedContext = currentContext()
         do {
             try await controller.pushAllAndVerify(
-                grind: parameters.grind, motor: parameters.motor, feed: parameters.feed
+                grind: parameters.grind, motor: parameters.motor, feed: parameters.feed,
+                onParameterAdjustment: { [weak self, tracker] in
+                    await self?.beginParameterAdjustment()
+                    await tracker.markParameterAdjustment()
+                },
+                onParameterAdjustmentCancelled: { [weak self, tracker] in
+                    if await tracker.cancelParameterAdjustment() {
+                        await self?.cancelParameterAdjustment()
+                    }
+                }
             )
             await diagnostics?.log(.info, category: "COMMAND", message: "parametersSent")
+            parameterAdjustmentVerified = true
             guard case .sending = phase else { return }
-            pushedParameters = parameters
-            pushedCountdownSeconds = LocalCountdown.normalizedDuration(localCountdownSeconds)
-            pushedContext = currentContext()
-            phase = .readyToStart(parameters)
+            if !parameterAdjustmentInProgress {
+                phase = .readyToStart(parameters)
+            }
         } catch {
-            if case .sending = phase { phase = .failure("push.not.in.place") }
+            if case .sending = phase {
+                parameterAdjustmentVerified = false
+                if let controllerError = error as? GrinderControllerError,
+                   case .unsafeParameterState(let state) = controllerError {
+                    systemState = await controller.snapshot.state
+                    phase = .failure(state == .grinding ? "grinder.busy" : "ready.statePending")
+                } else {
+                    phase = .failure("push.not.in.place")
+                }
+            }
             await diagnostics?.log(
                 .error, category: "COMMAND", message: "parametersFailed error=\(error.localizedDescription)"
             )
         }
     }
 
+    private func beginParameterAdjustment() {
+        parameterAdjustmentInProgress = true
+    }
+
+    private func cancelParameterAdjustment() {
+        parameterAdjustmentInProgress = false
+    }
+
     func acknowledgeStartFailure() { startError = nil }
+
+    /// 参数页只捕获快照；真正的 BLE 同步由准备页触发。
+    func beginPreparation(_ parameters: GrindParameters, localCountdownSeconds: Double = 12) {
+        pushedParameters = parameters
+        pushedCountdownSeconds = LocalCountdown.normalizedDuration(localCountdownSeconds)
+        pushedContext = currentContext()
+        phase = .awaitingSync
+    }
+
+    /// 每个准备入口只允许自动同步一次；重试与重连走手动路径。
+    func synchronizePreparedParameters() async {
+        guard case .awaitingSync = phase, let parameters = pushedParameters else { return }
+        await send(parameters, localCountdownSeconds: pushedCountdownSeconds ?? 12)
+    }
+
+    func retryPreparation() async {
+        guard let parameters = pushedParameters else { return }
+        let countdown = pushedCountdownSeconds ?? 12
+        await send(parameters, localCountdownSeconds: countdown)
+    }
+
+    /// 自动重连只恢复同一份准备快照，等待用户主动重新同步，不写任何命令。
+    func restorePreparation(from previous: GrindSessionCoordinator) {
+        guard let parameters = previous.pushedParameters else { return }
+        pushedParameters = parameters
+        pushedCountdownSeconds = previous.pushedCountdownSeconds
+        pushedContext = previous.pushedContext
+        phase = .failure("ready.resyncRequired")
+    }
+
+    /// 返回配置列表只退出 App 准备状态，不写入停止或清除命令。
+    func cancelPreparation() {
+        switch phase {
+        case .awaitingSync, .sending, .readyToStart, .failure:
+            break
+        case .idle, .starting, .grinding:
+            return
+        }
+        pushedParameters = nil
+        pushedCountdownSeconds = nil
+        pushedContext = nil
+        parameterAdjustmentVerified = false
+        startError = nil
+        phase = .idle
+    }
 
     /// 仅 readyToStart 状态可启动；启动后等待 SYS_STATE 通知驱动会话页（不做乐观假设）。
     func start() async {
@@ -119,7 +213,12 @@ final class GrindSessionCoordinator {
                 systemState = await controller.snapshot.state
                 await tracker.cancelAppInitiatedStart()
                 phase = .readyToStart(parameters)
-                startError = "start.failed"
+                if let controllerError = error as? GrinderControllerError,
+                   case .unsafeStartState(.grinding) = controllerError {
+                    startError = "grinder.busy"
+                } else {
+                    startError = "start.failed"
+                }
             }
             await diagnostics?.log(
                 .error, category: "COMMAND", message: "startFailed error=\(error.localizedDescription)"
@@ -138,12 +237,37 @@ final class GrindSessionCoordinator {
         isConnected = false
         Task { await diagnostics?.log(.warning, category: "CONNECTION", message: "disconnected") }
         systemState = nil
-        pushedParameters = nil
-        pushedCountdownSeconds = nil
-        pushedContext = nil
+        parameterAdjustmentInProgress = false
+        parameterAdjustmentVerified = false
+        switch phase {
+        case .awaitingSync, .sending, .readyToStart, .failure:
+            break // 保留准备快照，供重连后的手动重新同步使用。
+        case .idle, .starting, .grinding:
+            pushedParameters = nil
+            pushedCountdownSeconds = nil
+            pushedContext = nil
+        }
         physicalGrinderName = nil
         phase = .failure("grinder.not.connected")
         onDisconnect?()
+    }
+
+    /// 滑动前的物理研磨只在后台跟踪；App 启动会话仍暴露真实状态。
+    private func updateSystemState(_ state: GrinderSystemState) {
+        guard state == .grinding else {
+            systemState = state
+            return
+        }
+        if parameterAdjustmentInProgress {
+            systemState = state
+            return
+        }
+        switch phase {
+        case .starting, .grinding:
+            systemState = state
+        case .idle, .awaitingSync, .sending, .readyToStart, .failure:
+            break
+        }
     }
 
     private func currentContext() -> RecordFactory.ConfigContext {
@@ -155,8 +279,11 @@ final class GrindSessionCoordinator {
     private func handle(_ event: SessionEvent) {
         switch event {
         case .sessionStarted(let origin, let at):
-            if origin == .physicalButton { physicalGrinderName = currentContext().grinderName }
-            phase = .grinding(startedAt: at)
+            if origin == .physicalButton {
+                physicalGrinderName = currentContext().grinderName
+            } else {
+                phase = .grinding(startedAt: at)
+            }
             Task {
                 await diagnostics?.log(
                     .info, category: "SESSION",
@@ -175,20 +302,29 @@ final class GrindSessionCoordinator {
             }
             let record = RecordFactory.makeRecord(
                 from: summary, parameters: parameters,
-                localCountdownSeconds: pushedCountdownSeconds ?? 12,
+                localCountdownSeconds: summary.origin == .appInitiated ? pushedCountdownSeconds ?? 12 : 12,
                 context: context
             )
             completedRecord = record
             modelContext.insert(record)
             try? modelContext.save()
-            pushedParameters = nil
-            pushedCountdownSeconds = nil
-            pushedContext = nil
             physicalGrinderName = nil
-            phase = .idle
             if summary.origin == .appInitiated {
+                pushedParameters = nil
+                pushedCountdownSeconds = nil
+                pushedContext = nil
+                phase = .idle
                 showsQuickCapture = true
                 onQuickCapture?(self)
+            }
+        case .parameterAdjustmentStarted:
+            break
+        case .parameterAdjustmentCompleted:
+            parameterAdjustmentInProgress = false
+            systemState = .idle
+            if parameterAdjustmentVerified, case .sending = phase, let parameters = pushedParameters {
+                parameterAdjustmentVerified = false
+                phase = .readyToStart(parameters)
             }
         }
     }

@@ -88,7 +88,7 @@ struct RootTabView: View {
             get: { shouldPresentReconnect },
             set: { if !$0 { reconnect.dismiss() } }
         )) {
-            ReconnectPromptView(model: model, grinders: pairedGrinders) {
+            ReconnectPromptView(model: model, grinders: pendingGrinders) {
                 reconnect.dismiss()
             }
         }

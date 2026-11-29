@@ -12,12 +12,24 @@ final class Drink {
     var name: String
     var typeRaw: String
     var sortOrder: Int
+    var defaultIconRaw: String?
+    var customIconPath: String?
 
     init(id: UUID = UUID(), name: String, type: DrinkType, sortOrder: Int) {
         self.id = id
         self.name = name
         self.typeRaw = type.rawValue
         self.sortOrder = sortOrder
+        self.defaultIconRaw = nil
+        self.customIconPath = nil
+    }
+
+    var icon: DrinkIconReference? {
+        if let customIconPath { return .custom(customIconPath) }
+        if let defaultIconRaw, let selected = DrinkDefaultImage(rawValue: defaultIconRaw) {
+            return .bundled(selected)
+        }
+        return DrinkDefaultImage.matching(name: name).map { .bundled($0) }
     }
 
     var type: DrinkType {

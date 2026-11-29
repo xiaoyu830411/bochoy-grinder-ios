@@ -460,9 +460,15 @@ final class PrototypeNavigationUITests: XCTestCase {
         app.staticTexts["拿铁标准"].tap()
         app.buttons["发送到磨豆机"].tap()
 
-        XCTAssertTrue(app.staticTexts["研磨参数已装填"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["未知／待确认"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["正在建立连接…"].exists)
+        XCTAssertTrue(
+            app.descendants(matching: .any)["ready.parameters.failed"].waitForExistence(timeout: 5),
+            "未知状态不得写入或校验参数"
+        )
+        XCTAssertFalse(app.descendants(matching: .any)["ready.parameters.complete"].exists)
+        XCTAssertTrue(app.staticTexts["设备状态待确认"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["未知／待确认"].exists)
+        XCTAssertTrue(app.buttons["ready.retry"].exists)
+        XCTAssertFalse(app.staticTexts["磨豆机已准备好"].exists)
         XCTAssertFalse(app.staticTexts["设备已就绪"].exists)
         XCTAssertFalse(app.buttons["slide.start.handle"].isEnabled, "未知状态必须禁用滑动启动")
     }
@@ -528,6 +534,100 @@ final class PrototypeNavigationUITests: XCTestCase {
         alert.buttons["好"].tap()
         XCTAssertTrue(app.staticTexts["研磨参数已装填"].waitForExistence(timeout: 2))
         XCTAssertTrue(app.buttons["slide.start.accessible"].isEnabled, "关闭提示后可在准备页重试")
+    }
+
+    @MainActor
+    func test_sendFailure_staysOnReadyScreenAndManualRetryDoesNotStart() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-send-failure-once"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
+
+        XCTAssertTrue(app.staticTexts["同步失败"].waitForExistence(timeout: 4), "同步失败必须留在准备页")
+        XCTAssertTrue(app.buttons["ready.retry"].exists)
+        XCTAssertFalse(app.textFields["countdown.value"].exists, "同步失败不得退回参数页")
+        XCTAssertFalse(app.buttons["slide.start.handle"].isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+
+        app.buttons["ready.retry"].tap()
+
+        XCTAssertTrue(app.staticTexts["磨豆机已准备好"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists, "重新同步仍然不得启动研磨")
+    }
+
+    @MainActor
+    func test_sendPrecheckBusy_requiresManualResyncWithoutCountdown() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-busy-on-send"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
+
+        XCTAssertTrue(app.staticTexts["磨豆机正在忙"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["ready.retry"].exists)
+        XCTAssertFalse(app.buttons["slide.start.handle"].isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+        XCTAssertFalse(
+            app.staticTexts["磨豆机已准备好"].waitForExistence(timeout: 4),
+            "设备回空闲后不得自动补发参数"
+        )
+
+        app.buttons["ready.retry"].tap()
+        XCTAssertTrue(app.staticTexts["磨豆机已准备好"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+    }
+
+    @MainActor
+    func test_preparingBackDuringSynchronization_returnsToProfileList() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-slow-send"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
+        XCTAssertTrue(app.staticTexts["正在准备磨豆机"].waitForExistence(timeout: 1))
+
+        app.buttons["prototype.back"].tap()
+
+        XCTAssertTrue(app.staticTexts["研磨配置"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["研磨参数"].exists)
+        XCTAssertFalse(app.staticTexts["正在准备磨豆机"].exists)
+    }
+
+    @MainActor
+    func test_preparingBackAfterSyncFailure_returnsToProfileList() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-send-failure-once"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
+        XCTAssertTrue(app.staticTexts["同步失败"].waitForExistence(timeout: 4))
+
+        app.buttons["prototype.back"].tap()
+
+        XCTAssertTrue(app.staticTexts["研磨配置"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["研磨参数"].exists)
+        XCTAssertFalse(app.staticTexts["同步失败"].exists)
     }
 
     @MainActor
@@ -829,6 +929,17 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
+    func test_readyBack_returnsToProfileList() {
+        let app = launchApp()
+        openReadyForStart(in: app)
+
+        app.buttons["prototype.back"].tap()
+
+        XCTAssertTrue(app.staticTexts["研磨配置"].waitForExistence(timeout: 3), "准备页返回必须按原型回到配置列表")
+        XCTAssertFalse(app.staticTexts["研磨参数"].exists, "准备页返回不能停在参数页")
+    }
+
+    @MainActor
     func test_readyScreen_showsReadyHeadingAndSlideCaption() {
         let app = launchApp()
         app.buttons["nav.settings"].tap()
@@ -842,7 +953,7 @@ final class PrototypeNavigationUITests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts["磨豆机已准备好"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["请确认已经倒豆，然后滑动开始研磨。"].exists)
-        XCTAssertTrue(app.staticTexts["启动前磨豆机不会运转"].exists)
+        XCTAssertTrue(app.staticTexts["设备回空闲后，主动滑动才会开始磨豆"].exists)
     }
 
     @MainActor
@@ -863,7 +974,7 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
-    func test_coldLaunchReconnect_connectOneKeepsOtherDevicePending() {
+    func test_coldLaunchReconnect_connectOneRemovesItAndKeepsOtherDevicePending() {
         let app = XCUIApplication()
         app.launchArguments = [
             "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-reconnect"
@@ -874,7 +985,8 @@ final class PrototypeNavigationUITests: XCTestCase {
 
         prompt.buttons["连接吧台磨"].tap()
 
-        XCTAssertTrue(prompt.staticTexts["已连接"].waitForExistence(timeout: 5))
+        XCTAssertTrue(prompt.staticTexts["吧台磨"].waitForNonExistence(timeout: 5), "已连接设备必须立即从重连列表移除")
+        XCTAssertFalse(prompt.staticTexts["已连接"].exists, "重连弹窗不再确认已连接状态")
         XCTAssertTrue(prompt.staticTexts["手冲磨"].exists)
         XCTAssertTrue(prompt.buttons["连接手冲磨"].exists)
     }
@@ -1019,7 +1131,7 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
-    func test_paramsWhileSending_disableCountdownEditing() {
+    func test_sendWhileSynchronizing_immediatelyShowsPreparingPage() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-slow-send"]
         app.launch()
@@ -1031,9 +1143,111 @@ final class PrototypeNavigationUITests: XCTestCase {
         app.staticTexts["拿铁标准"].tap()
 
         app.buttons["发送到磨豆机"].tap()
-        let countdown = app.textFields["countdown.value"]
-        XCTAssertTrue(countdown.waitForExistence(timeout: 1))
-        XCTAssertFalse(countdown.isEnabled, "发送期间不得继续修改参数或本机倒计时")
+
+        XCTAssertTrue(
+            app.staticTexts["正在准备磨豆机"].waitForExistence(timeout: 1),
+            "点击发送后必须立即进入准备页的同步状态，不能留在参数页等待"
+        )
+        XCTAssertFalse(app.textFields["countdown.value"].exists, "同步过程应展示在准备页，而不是参数页")
+        XCTAssertFalse(app.staticTexts["磨豆机已准备好"].exists, "校验完成前不得提前显示已就绪")
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists, "发送不得进入研磨倒计时")
+    }
+
+    @MainActor
+    func test_physicalGrindingDuringPreparation_doesNotInterruptReadyOrShowCountdown() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-physical-start-after-send"]
+        app.launch()
+        openReadyForStart(in: app)
+
+        XCTAssertTrue(app.staticTexts["磨豆机已准备好"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["ready.parameters.complete"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+        XCTAssertTrue(app.buttons["slide.start.handle"].isEnabled)
+    }
+
+    @MainActor
+    func test_slideWhilePhysicalSessionBusy_showsBusyWithoutCountdown() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-in-memory", "-ui-testing-accessibility", "-ui-testing-physical-start-after-send"
+        ]
+        app.launch()
+        openReadyForStart(in: app)
+
+        app.buttons["slide.start.accessible"].tap()
+
+        let alert = app.alerts["磨豆机正在忙"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+        alert.buttons["好"].tap()
+        XCTAssertTrue(app.staticTexts["研磨参数已装填"].exists)
+        XCTAssertFalse(app.buttons["slide.start.handle"].isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+    }
+
+    @MainActor
+    func test_preparationAutoSync_doesNotRepeatAfterReturningToForeground() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-slow-send"]
+        app.launch()
+        openReadyForStart(in: app)
+
+        XCUIDevice.shared.press(.home)
+        app.activate()
+
+        XCTAssertTrue(app.staticTexts["磨豆机已准备好"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.descendants(matching: .any)["ready.parameters.pending"].exists)
+        XCTAssertTrue(app.buttons["slide.start.handle"].isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+    }
+
+    @MainActor
+    func test_preparingPage_tracksParameterVerificationBeforeBecomingReady() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-slow-send"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
+        XCTAssertTrue(app.staticTexts["正在准备磨豆机"].waitForExistence(timeout: 1))
+
+        XCTAssertTrue(app.descendants(matching: .any)["ready.parameters.pending"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["ready.parameters.complete"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["ready.connection.complete"].exists)
+
+        XCTAssertTrue(app.staticTexts["磨豆机已准备好"].waitForExistence(timeout: 9))
+        XCTAssertTrue(app.descendants(matching: .any)["ready.parameters.complete"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["ready.connection.complete"].exists)
+        XCTAssertTrue(app.buttons["slide.start.handle"].isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+    }
+
+    @MainActor
+    func test_parameterAdjustment_waitsForIdleBeforeReadyWithoutCountdown() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-slow-parameter-adjustment"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
+
+        XCTAssertTrue(app.staticTexts["正在调整研磨度"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["ready.parameters.complete"].exists)
+        XCTAssertFalse(app.buttons["slide.start.handle"].isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+
+        XCTAssertTrue(app.staticTexts["磨豆机已准备好"].waitForExistence(timeout: 7))
+        XCTAssertTrue(app.buttons["slide.start.handle"].isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
     }
 
     @MainActor
@@ -1467,7 +1681,7 @@ final class PrototypeNavigationUITests: XCTestCase {
         app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
         app.staticTexts["拿铁标准"].tap()
         app.buttons["发送到磨豆机"].tap()
-        XCTAssertTrue(app.staticTexts["磨豆机已准备好"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["磨豆机已准备好"].waitForExistence(timeout: 9))
     }
 
     @MainActor

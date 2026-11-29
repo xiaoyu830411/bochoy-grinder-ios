@@ -4,18 +4,24 @@ import SwiftUI
 struct ReadyView: View {
 
     let model: AppModel
+    var onCancel: (() -> Void)? = nil
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
-    private var startDisabled: Bool {
-        guard model.coordinator.isConnected,
-              model.coordinator.systemState?.isKnownSafeIdle == true else { return true }
-        if case .readyToStart = model.coordinator.phase { return false }
-        return true
+    private var startDisabled: Bool { !model.coordinator.isReadyForStart }
+
+    private var failureKey: String? {
+        if case .failure(let key) = model.coordinator.phase { return key }
+        return nil
+    }
+
+    private var showsReadyContent: Bool {
+        if case .starting = model.coordinator.phase { return true }
+        return model.coordinator.isReadyForStart
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            PrototypeTopBar("ready.title")
+            PrototypeTopBar("ready.title", onBack: onCancel)
                 .padding(.horizontal, 22)
 
             ScrollView {
@@ -25,10 +31,14 @@ struct ReadyView: View {
                         .foregroundStyle(Theme.accentDark)
 
                     VStack(alignment: .leading, spacing: 9) {
-                        Text("ready.heading")
+                        Text(failureKey != nil
+                             ? "ready.syncFailedHeading"
+                             : (showsReadyContent ? "ready.heading" : "ready.syncingHeading"))
                             .font(.system(size: 28, weight: .bold))
                             .tracking(-0.6)
-                        Text("ready.readyHint")
+                        Text(failureKey != nil
+                             ? "ready.syncFailedHint"
+                             : (showsReadyContent ? "ready.readyHint" : "ready.syncingHint"))
                             .font(.system(size: 13))
                             .foregroundStyle(Theme.muted)
                     }
@@ -46,12 +56,32 @@ struct ReadyView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(model.grinderName.isEmpty ? "CRYSTAL" : model.grinderName)
                                     .font(.system(size: 16, weight: .semibold))
-                                if case .starting = model.coordinator.phase {
+                                if let failureKey {
+                                    Text(LocalizedStringKey(failureKey))
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Theme.danger)
+                                } else if case .starting = model.coordinator.phase {
                                     Text("state.starting")
                                         .font(.system(size: 12))
                                         .foregroundStyle(Theme.muted)
+                                } else if model.coordinator.isReadyForStart {
+                                    Text("ready.deviceReady")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Theme.muted)
+                                } else if model.coordinator.isParameterAdjusting {
+                                    Text("ready.parameterAdjusting")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Theme.muted)
+                                } else if model.coordinator.systemState == .grinding {
+                                    Text("grinder.busy")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Theme.danger)
+                                } else if case .readyToStart = model.coordinator.phase {
+                                    Text("ready.statePending")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Theme.muted)
                                 } else {
-                                    Text(startDisabled ? "ready.preparing" : "ready.deviceReady")
+                                    Text("ready.preparing")
                                         .font(.system(size: 12))
                                         .foregroundStyle(Theme.muted)
                                 }
@@ -59,8 +89,18 @@ struct ReadyView: View {
                             Spacer()
                         }
                         .frame(minHeight: 62)
-                        ReadyCheck(title: "ready.sent")
-                        ReadyCheck(title: "ready.connected")
+                        ReadyCheck(
+                            title: "ready.sent",
+                            isComplete: model.coordinator.hasVerifiedParameters,
+                            isFailed: failureKey != nil,
+                            identifier: "ready.parameters"
+                        )
+                        ReadyCheck(
+                            title: "ready.connected",
+                            isComplete: model.coordinator.isConnected,
+                            isFailed: !model.coordinator.isConnected,
+                            identifier: "ready.connection"
+                        )
                         if case .unknown = model.coordinator.systemState {
                             HStack {
                                 Text("state.system").font(.system(size: 14))
@@ -89,6 +129,14 @@ struct ReadyView: View {
             }
 
             VStack(spacing: 12) {
+                if failureKey != nil {
+                    Button("ready.resync") {
+                        Task { await model.coordinator.retryPreparation() }
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(!model.coordinator.isConnected || model.coordinator.pushedParameters == nil)
+                    .accessibilityIdentifier("ready.retry")
+                }
                 Text("ready.caption")
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.muted)
@@ -116,27 +164,43 @@ struct ReadyView: View {
         .foregroundStyle(Theme.ink)
         .hidesPrototypeBottomNav()
         .navigationBarHidden(true)
-        .alert("start.failed", isPresented: Binding(
+        .task { await model.coordinator.synchronizePreparedParameters() }
+        .alert(LocalizedStringKey(model.coordinator.startError ?? "start.failed"), isPresented: Binding(
             get: { model.coordinator.startError != nil },
             set: { if !$0 { model.coordinator.acknowledgeStartFailure() } }
         )) {
             Button("action.ok", role: .cancel) {}
         } message: {
-            Text("error.start.message")
+            Text(model.coordinator.startError == "grinder.busy" ? "ready.busyHint" : "error.start.message")
         }
     }
 }
 
 private struct ReadyCheck: View {
     let title: LocalizedStringKey
+    let isComplete: Bool
+    let isFailed: Bool
+    let identifier: String
 
     var body: some View {
         HStack {
             Text(title).font(.system(size: 14))
             Spacer()
-            Image(systemName: "checkmark")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Theme.accentDark)
+            if isFailed {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Theme.danger)
+                    .accessibilityIdentifier("\(identifier).failed")
+            } else if isComplete {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Theme.accentDark)
+                    .accessibilityIdentifier("\(identifier).complete")
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityIdentifier("\(identifier).pending")
+            }
         }
     }
 }

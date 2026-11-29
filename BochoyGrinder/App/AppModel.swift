@@ -258,6 +258,7 @@ final class AppModel {
         let grinders = (try? context.fetch(FetchDescriptor<Grinder>())) ?? []
         let storedName = grinders.first(where: { $0.id == id })?.name ?? ""
         session.deviceName = storedName
+        if let previous { session.restorePreparation(from: previous) }
         connections[id] = session
         transports[id] = sessionTransport
         observeDisconnects(session, id: id)
@@ -459,10 +460,24 @@ final class AppModel {
     /// 演示模式：直接连接内置假设备。
     func connectGrinder() {
         Task { @MainActor in
+            let fake = transport as? FakeTransport
+            if CommandLine.arguments.contains("-ui-testing-unknown-state") {
+                await fake?.setReadValues([.systemState: 2])
+            }
+            if CommandLine.arguments.contains("-ui-testing-busy-on-send") {
+                await fake?.setReadValues([.systemState: 1])
+            }
             try? await coordinator.connect()
-            if CommandLine.arguments.contains("-ui-testing-unknown-state"),
-               let fake = transport as? FakeTransport {
-                await fake.simulateNotification(characteristic: .systemState, value: 2)
+            if CommandLine.arguments.contains("-ui-testing-unknown-state") {
+                await fake?.simulateNotification(characteristic: .systemState, value: 2)
+            }
+            if CommandLine.arguments.contains("-ui-testing-busy-on-send"), let fake {
+                await fake.simulateNotification(characteristic: .systemState, value: 1)
+                Task {
+                    try? await Task.sleep(for: .seconds(4))
+                    await fake.setReadValues([.systemState: 0])
+                    await fake.simulateNotification(characteristic: .systemState, value: 0)
+                }
             }
         }
     }

@@ -26,9 +26,11 @@ public struct SessionSummary: Equatable, Sendable {
 public enum SessionEvent: Equatable, Sendable {
     case sessionStarted(origin: SessionOrigin, at: Date)
     case sessionCompleted(SessionSummary)
+    case parameterAdjustmentStarted(at: Date)
+    case parameterAdjustmentCompleted(at: Date)
 }
 
-/// 会话追踪器：消费 SYS_STATE 通知，识别 App 发起与物理按钮发起的研磨。
+/// 会话追踪器：消费 SYS_STATE 通知，区分刀盘调整、App 发起与物理按钮发起的磨豆。
 ///
 /// 保守原则（§6.1、§6.3、§10.5）：
 /// - 错误长度的通知丢弃，不按 0 处理；
@@ -44,6 +46,8 @@ public actor SessionTracker {
     private let stateBroadcaster = Broadcaster<GrinderSystemState>()
     private var activeSession: (origin: SessionOrigin, startedAt: Date)?
     private var pendingAppStart = false
+    private var parameterAdjustmentInProgress = false
+    private var parameterAdjustmentStarted = false
     private var manualStopRequested = false
     private var listeningTask: Task<Void, Never>?
 
@@ -82,6 +86,20 @@ public actor SessionTracker {
         pendingAppStart = true
     }
 
+    /// BOOT_SIGN=5 写入前登记刀盘调整上下文；SYS_STATE=1/0 用于确认调整开始和结束。
+    public func markParameterAdjustment() {
+        parameterAdjustmentInProgress = true
+        parameterAdjustmentStarted = false
+    }
+
+    /// 撤销尚未观察到电机运行的刀盘调整上下文。
+    @discardableResult
+    public func cancelParameterAdjustment() -> Bool {
+        guard parameterAdjustmentInProgress, !parameterAdjustmentStarted else { return false }
+        parameterAdjustmentInProgress = false
+        return true
+    }
+
     /// 用户在 App 点击停止。设备回到空闲时完成事件带"手动停止"标记（DECISIONS.md §3）。
     /// 启动写失败时撤销 App 发起意图，避免下一次物理研磨被误归类。
     public func cancelAppInitiatedStart() { pendingAppStart = false }
@@ -102,12 +120,25 @@ public actor SessionTracker {
         stateBroadcaster.yield(state)
         switch state {
         case .grinding:
+            if parameterAdjustmentInProgress {
+                if !parameterAdjustmentStarted {
+                    parameterAdjustmentStarted = true
+                    broadcaster.yield(.parameterAdjustmentStarted(at: now()))
+                }
+                return
+            }
             guard activeSession == nil else { return } // 重复快照容忍
             let origin: SessionOrigin = pendingAppStart ? .appInitiated : .physicalButton
             pendingAppStart = false
             activeSession = (origin, now())
             broadcaster.yield(.sessionStarted(origin: origin, at: now()))
         case .idle:
+            if parameterAdjustmentInProgress {
+                parameterAdjustmentInProgress = false
+                parameterAdjustmentStarted = false
+                broadcaster.yield(.parameterAdjustmentCompleted(at: now()))
+                return
+            }
             guard let session = activeSession else { return }
             let summary = SessionSummary(
                 origin: session.origin,

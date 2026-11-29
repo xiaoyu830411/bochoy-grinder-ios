@@ -28,7 +28,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: $(PRODUCT_NAME)
         INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: Connect to and control your Bochoy grinder.
         INFOPLIST_KEY_UIBluetoothCentralUsageDescription: Connect to and control your Bochoy grinder.
-        INFOPLIST_KEY_NSCameraUsageDescription: Camera access is used only to photograph coffee beans. Photos stay on this device.
+        INFOPLIST_KEY_NSCameraUsageDescription: Camera access is used to photograph coffee beans and drink icons. Photos stay on this device.
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIBackgroundModes: bluetooth-central
         INFOPLIST_KEY_UILaunchScreen_Generation: YES

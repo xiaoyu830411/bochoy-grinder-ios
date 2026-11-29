@@ -84,6 +84,57 @@ final class GrinderControllerTests: XCTestCase {
         ])
     }
 
+    // MARK: - 参数同步联锁：只有主动读到已知空闲才允许写入
+
+    func test_pushAllAndVerify_whenIdle_readsStateBeforeWritingParameters() async throws {
+        let (sut, transport) = await makeSUT {
+            await $0.setReadValues([
+                .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+            ])
+        }
+        try await sut.pushAllAndVerify(grind: 830, motor: 1200, feed: 88)
+        let ops = await transport.snapshotOps()
+        XCTAssertEqual(ops, [
+            .read(.systemState),
+            .write(.targetAngle, 830),
+            .write(.bootSign, CrystalGATT.BootCommand.applyTarget.rawValue),
+            .write(.motorRPM, 1200),
+            .write(.feedRPM, 88),
+            .read(.servoAngle), .read(.motorRPM), .read(.feedRPM)
+        ])
+    }
+
+    func test_pushAllAndVerify_whenGrinding_doesNotWriteParameters() async {
+        let (sut, transport) = await makeSUT {
+            await $0.setReadValues([
+                .systemState: 1, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+            ])
+        }
+        try? await sut.pushAllAndVerify(grind: 830, motor: 1200, feed: 88)
+        let ops = await transport.snapshotOps()
+        XCTAssertEqual(ops, [.read(.systemState)])
+    }
+
+    func test_pushAllAndVerify_whenStateUnknown_doesNotWriteParameters() async {
+        let (sut, transport) = await makeSUT {
+            await $0.setReadValues([
+                .systemState: 2, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+            ])
+        }
+        try? await sut.pushAllAndVerify(grind: 830, motor: 1200, feed: 88)
+        let ops = await transport.snapshotOps()
+        XCTAssertEqual(ops, [.read(.systemState)])
+    }
+
+    func test_pushAllAndVerify_whenStateReadFails_doesNotWriteParameters() async {
+        let (sut, transport) = await makeSUT {
+            await $0.setReadFailures([.systemState])
+        }
+        try? await sut.pushAllAndVerify(grind: 830, motor: 1200, feed: 88)
+        let ops = await transport.snapshotOps()
+        XCTAssertEqual(ops, [.read(.systemState)])
+    }
+
     // MARK: - §5.1 启动与停止
 
     func test_start_defaultIsSmartStart() async throws {

@@ -39,6 +39,8 @@ public enum GrinderControllerError: Error, Equatable {
     case systemStateUnavailable
     /// 启动联锁失败：只有刚刚读取到的已知空闲状态才允许启动。
     case unsafeStartState(GrinderSystemState?)
+    /// 参数同步联锁失败：只有刚刚读取到的已知空闲状态才允许应用研磨度。
+    case unsafeParameterState(GrinderSystemState?)
     /// 回读值与目标值不一致：未到位，不得解锁启动（DECISIONS.md §4）。
     case notInPlace(characteristic: CrystalGATT.Characteristic, expected: UInt16, actual: UInt16)
 }
@@ -140,50 +142,69 @@ public actor GrinderController {
     /// DECISIONS.md §4：完整下发后回读 `SERVO_ANGLE / MT_RPM / XD_RPM` 与目标值比对，
     /// 全部一致才算发送成功；任一不一致抛 `notInPlace`（UI 显示"未到位"，不得解锁启动）。
     /// 写与回读是同一个串行单元，防止其他命令在两次操作之间改变设备状态。
-    public func pushAllAndVerify(grind: UInt16, motor: UInt16, feed: UInt16) async throws {
+    public func pushAllAndVerify(
+        grind: UInt16, motor: UInt16, feed: UInt16,
+        onParameterAdjustment: (@Sendable () async -> Void)? = nil,
+        onParameterAdjustmentCancelled: (@Sendable () async -> Void)? = nil
+    ) async throws {
         let target = try validated(grind, for: .targetAngle)
         let apply = CrystalCodec.encode(CrystalGATT.BootCommand.applyTarget.rawValue)
         let motorData = try validated(motor, for: .motorRPM)
         let feedData = try validated(feed, for: .feedRPM)
         let transport = self.transport
-        try await serial {
-            try await transport.writeWithResponse(target, to: .targetAngle)
-            try await transport.writeWithResponse(apply, to: .bootSign)
-            try await transport.writeWithResponse(motorData, to: .motorRPM)
-            try await transport.writeWithResponse(feedData, to: .feedRPM)
-            let clock = ContinuousClock()
-            let deadline = clock.now + .seconds(3)
-            var lastMismatch: GrinderControllerError?
-            while true {
-                if let lastMismatch {
-                    let remaining = deadline - clock.now
-                    guard remaining > .zero else { throw lastMismatch }
-                    try await Task.sleep(for: min(.milliseconds(300), remaining))
-                    if clock.now >= deadline { throw lastMismatch }
+        let state = try await serial { () throws -> GrinderSystemState? in
+            let stateData = try await transport.read(.systemState)
+            let state = CrystalCodec.decode(stateData).map(GrinderSystemState.init(rawValue:))
+            if state?.isKnownSafeIdle == true {
+                try await transport.writeWithResponse(target, to: .targetAngle)
+                await onParameterAdjustment?()
+                do {
+                    try await transport.writeWithResponse(apply, to: .bootSign)
+                } catch {
+                    await onParameterAdjustmentCancelled?()
+                    throw error
                 }
+                try await transport.writeWithResponse(motorData, to: .motorRPM)
+                try await transport.writeWithResponse(feedData, to: .feedRPM)
+                let clock = ContinuousClock()
+                let deadline = clock.now + .seconds(3)
+                var lastMismatch: GrinderControllerError?
+                while true {
+                    if let lastMismatch {
+                        let remaining = deadline - clock.now
+                        guard remaining > .zero else { throw lastMismatch }
+                        try await Task.sleep(for: min(.milliseconds(300), remaining))
+                        if clock.now >= deadline { throw lastMismatch }
+                    }
 
-                let servo = try await transport.read(.servoAngle)
-                let motorRead = try await transport.read(.motorRPM)
-                let feedRead = try await transport.read(.feedRPM)
-                let actualServo = CrystalCodec.decode(servo)
-                let actualMotor = CrystalCodec.decode(motorRead)
-                let actualFeed = CrystalCodec.decode(feedRead)
-                if actualServo == grind, actualMotor == motor, actualFeed == feed { break }
+                    let servo = try await transport.read(.servoAngle)
+                    let motorRead = try await transport.read(.motorRPM)
+                    let feedRead = try await transport.read(.feedRPM)
+                    let actualServo = CrystalCodec.decode(servo)
+                    let actualMotor = CrystalCodec.decode(motorRead)
+                    let actualFeed = CrystalCodec.decode(feedRead)
+                    if actualServo == grind, actualMotor == motor, actualFeed == feed { break }
 
-                if actualServo != grind {
-                    lastMismatch = .notInPlace(
-                        characteristic: .servoAngle, expected: grind, actual: actualServo ?? 0
-                    )
-                } else if actualMotor != motor {
-                    lastMismatch = .notInPlace(
-                        characteristic: .motorRPM, expected: motor, actual: actualMotor ?? 0
-                    )
-                } else {
-                    lastMismatch = .notInPlace(
-                        characteristic: .feedRPM, expected: feed, actual: actualFeed ?? 0
-                    )
+                    if actualServo != grind {
+                        lastMismatch = .notInPlace(
+                            characteristic: .servoAngle, expected: grind, actual: actualServo ?? 0
+                        )
+                    } else if actualMotor != motor {
+                        lastMismatch = .notInPlace(
+                            characteristic: .motorRPM, expected: motor, actual: actualMotor ?? 0
+                        )
+                    } else {
+                        lastMismatch = .notInPlace(
+                            characteristic: .feedRPM, expected: feed, actual: actualFeed ?? 0
+                        )
+                    }
                 }
             }
+            return state
+        }
+        snapshot.state = state
+        guard state?.isKnownSafeIdle == true else {
+            throw GrinderControllerError.unsafeParameterState(state)
         }
         snapshot.currentSetting = grind
         snapshot.targetSetting = grind

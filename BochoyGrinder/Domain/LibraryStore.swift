@@ -132,14 +132,42 @@ struct LibraryStore {
         try? context.save()
     }
 
+    func updateDrink(
+        _ drink: Drink, name: String, icon: DrinkIconDraft,
+        in directory: URL = DrinkPhotoStore.defaultDirectory
+    ) {
+        drink.name = name
+        var unusedCustomPath: String?
+        switch icon {
+        case .automatic:
+            unusedCustomPath = drink.customIconPath
+            drink.defaultIconRaw = nil
+            drink.customIconPath = nil
+        case .bundled(let image):
+            unusedCustomPath = drink.customIconPath
+            drink.defaultIconRaw = image.rawValue
+            drink.customIconPath = nil
+        case .custom:
+            break
+        case .pendingCustom(let data):
+            if let path = DrinkPhotoStore.save(data: data, drinkID: drink.id, in: directory) {
+                drink.customIconPath = path
+            }
+        }
+        try? context.save()
+        DrinkPhotoStore.remove(named: unusedCustomPath, directory: directory)
+    }
+
     /// 删除饮品：级联删除其配置；历史记录以快照保留（DECISIONS §3）。
-    func deleteDrink(_ drink: Drink) {
+    func deleteDrink(_ drink: Drink, in directory: URL = DrinkPhotoStore.defaultDirectory) {
+        let customIconPath = drink.customIconPath
         let profiles = (try? context.fetch(FetchDescriptor<GrindProfile>())) ?? []
         for profile in profiles where profile.drinkId == drink.id {
             context.delete(profile)
         }
         context.delete(drink)
         try? context.save()
+        DrinkPhotoStore.remove(named: customIconPath, directory: directory)
     }
 
     // MARK: - 配置

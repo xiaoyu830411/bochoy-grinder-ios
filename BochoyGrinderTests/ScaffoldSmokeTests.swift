@@ -68,4 +68,13 @@ final class ScaffoldSmokeTests: XCTestCase {
         let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
         XCTAssertEqual(modes, ["bluetooth-central"])
     }
+
+    func test_cameraUsageDescription_coversDrinkIcons() {
+        let usage = Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") as? String ?? ""
+
+        XCTAssertTrue(
+            usage.contains("drink icons") || usage.contains("饮品图标"),
+            "相机权限必须同时说明饮品图标用途"
+        )
+    }
 }

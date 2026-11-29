@@ -19,6 +19,46 @@ final class DrinkHomeStateTests: XCTestCase {
         XCTAssertEqual(state.name, "冷萃一号")
     }
 
+    func test_editDrinkForm_capturesManuallySelectedBundledIcon() {
+        let drink = Drink(name: "燕麦奶咖", type: .espresso, sortOrder: 0)
+        drink.defaultIconRaw = DrinkDefaultImage.latte.rawValue
+
+        let state = DrinkFormState(drink: drink)
+
+        XCTAssertEqual(state.icon, .bundled(.latte))
+    }
+
+    func test_editDrinkForm_capturesExistingCustomIcon() {
+        let drink = Drink(name: "燕麦奶咖", type: .espresso, sortOrder: 0)
+        drink.customIconPath = "existing.jpg"
+
+        let state = DrinkFormState(drink: drink)
+
+        XCTAssertEqual(state.icon, .custom("existing.jpg"))
+    }
+
+    func test_automaticDrinkFormIcon_followsNameDraft() {
+        let state = DrinkFormState(drink: nil)
+        state.name = "拿铁"
+
+        XCTAssertEqual(state.resolvedIcon, .bundled(.latte))
+    }
+
+    func test_manualBundledDrinkFormIcon_overridesNameMatch() {
+        let state = DrinkFormState(drink: nil)
+        state.name = "拿铁"
+        state.icon = .bundled(.mocha)
+
+        XCTAssertEqual(state.resolvedIcon, .bundled(.mocha))
+    }
+
+    func test_existingCustomDrinkFormIcon_usesStoredReference() {
+        let state = DrinkFormState(drink: nil)
+        state.icon = .custom("existing.jpg")
+
+        XCTAssertEqual(state.resolvedIcon, .custom("existing.jpg"))
+    }
+
     func test_blankDrinkName_cannotSave() {
         let state = DrinkFormState(drink: nil)
         state.name = " \n "
@@ -187,10 +227,10 @@ final class DrinkHomeStateTests: XCTestCase {
     }
 
     func test_homeIcon_otherNameAtEvenPosition_usesCoffee() {
-        XCTAssertEqual(DrinkHomeIcon.kind(forName: "拿铁", at: 2), .coffee)
+        XCTAssertEqual(DrinkHomeIcon.kind(forName: "燕麦奶咖", at: 2), .coffee)
     }
 
     func test_homeIcon_otherNameAtOddPosition_usesCupSoda() {
-        XCTAssertEqual(DrinkHomeIcon.kind(forName: "拿铁", at: 1), .cupSoda)
+        XCTAssertEqual(DrinkHomeIcon.kind(forName: "燕麦奶咖", at: 1), .cupSoda)
     }
 }

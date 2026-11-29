@@ -2,24 +2,44 @@ import Foundation
 import CoreGraphics
 import Observation
 
-/// 新建/编辑饮品草稿：只编辑名称，旧数据兼容字段不进入表单。
+/// 新建/编辑饮品草稿：名称与图片只改草稿，主动保存后才写入模型。
 @Observable
 final class DrinkFormState {
     var name: String
+    var icon: DrinkIconDraft
 
     init(drink: Drink?) {
         name = drink?.name ?? ""
+        if let customPath = drink?.customIconPath {
+            icon = .custom(customPath)
+        } else if let raw = drink?.defaultIconRaw, let selected = DrinkDefaultImage(rawValue: raw) {
+            icon = .bundled(selected)
+        } else {
+            icon = .automatic
+        }
     }
 
     var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     var canSave: Bool { !trimmedName.isEmpty }
+    var resolvedIcon: DrinkIconReference? {
+        switch icon {
+        case .automatic:
+            return DrinkDefaultImage.matching(name: trimmedName).map { .bundled($0) }
+        case .bundled(let selected):
+            return .bundled(selected)
+        case .custom(let path):
+            return .custom(path)
+        case .pendingCustom:
+            return nil
+        }
+    }
 }
 
 enum DrinkHomeIconKind: Equatable {
     case coffee, cupSoda, glassWater
 }
 
-/// 原型首页图标：仅由饮品名称与视觉位置决定。
+/// 原型 SF Symbol 回退：未匹配内置图且没有自定义图时使用。
 enum DrinkHomeIcon {
     static func kind(forName name: String, at index: Int) -> DrinkHomeIconKind {
         if name.contains("手冲") { return .glassWater }

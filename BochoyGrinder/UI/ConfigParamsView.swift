@@ -22,8 +22,8 @@ struct ConfigParamsView: View {
 
     @Bindable var model: AppModel
     var onShowRecords: (() -> Void)? = nil
+    var onCancelReady: (() -> Void)? = nil
     @State private var showReady = false
-    @State private var showFailure = false
     @Query private var beans: [Bean]
 
     private var linkedCount: Int {
@@ -121,12 +121,11 @@ struct ConfigParamsView: View {
 
                     VStack(spacing: 10) {
                         Button {
-                            Task {
-                                await model.coordinator.send(
-                                    model.editState.parametersToPush,
-                                    localCountdownSeconds: model.editState.countdownSecondsToUse
-                                )
-                            }
+                            model.coordinator.beginPreparation(
+                                model.editState.parametersToPush,
+                                localCountdownSeconds: model.editState.countdownSecondsToUse
+                            )
+                            showReady = true
                         } label: {
                             HStack(spacing: 9) {
                                 if model.coordinator.phase == .sending {
@@ -156,26 +155,24 @@ struct ConfigParamsView: View {
         .navigationBarHidden(true)
         .onChange(of: model.coordinator.phase) { _, phase in
             switch phase {
-            case .readyToStart:
+            case .awaitingSync, .sending, .readyToStart, .starting, .failure:
                 showReady = true
-            case .sending, .grinding, .idle:
+            case .grinding, .idle:
                 showReady = false
-            case .starting:
-                showReady = true
-            case .failure:
-                showReady = false
-                showFailure = true
             }
         }
         .navigationDestination(isPresented: $showReady) {
-            ReadyView(model: model)
-        }
-        .alert("error.title", isPresented: $showFailure) {
-            Button("action.ok", role: .cancel) {}
-        } message: {
-            if case .failure(let key) = model.coordinator.phase {
-                Text(LocalizedStringKey(key))
-            }
+            ReadyView(model: model, onCancel: {
+                switch model.coordinator.phase {
+                case .awaitingSync, .sending, .readyToStart, .failure:
+                    break
+                case .idle, .starting, .grinding:
+                    return
+                }
+                model.coordinator.cancelPreparation()
+                showReady = false
+                onCancelReady?()
+            })
         }
     }
 }

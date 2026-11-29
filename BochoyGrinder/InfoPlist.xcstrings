@@ -30,6 +30,22 @@
           "stringUnit" : { "state" : "translated", "value" : "用于连接和控制你的菠菜磨豆机。" }
         }
       }
+    },
+    "NSCameraUsageDescription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Camera access is used to photograph coffee beans and drink icons. Photos stay on this device."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于拍摄豆子和饮品图标，照片仅保存在本机。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

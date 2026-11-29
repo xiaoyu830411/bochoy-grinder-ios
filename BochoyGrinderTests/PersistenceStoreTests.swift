@@ -33,6 +33,53 @@ final class PersistenceStoreTests: XCTestCase {
         XCTAssertEqual(drinks.first?.name, "Dirty")
     }
 
+    func test_manualBundledDrinkIcon_survivesAcrossContainerInstances() throws {
+        let first = try PersistentStore.makeContainer(at: storeURL)
+        let context = ModelContext(first)
+        let drink = Drink(name: "特调", type: .other, sortOrder: 0)
+        drink.defaultIconRaw = DrinkDefaultImage.mocha.rawValue
+        context.insert(drink)
+        try context.save()
+
+        let second = try PersistentStore.makeContainer(at: storeURL)
+        let restored = try XCTUnwrap(ModelContext(second).fetch(FetchDescriptor<Drink>()).first)
+
+        XCTAssertEqual(restored.icon, .bundled(.mocha))
+    }
+
+    func test_customDrinkIconPath_survivesAcrossContainerInstances() throws {
+        let first = try PersistentStore.makeContainer(at: storeURL)
+        let context = ModelContext(first)
+        let drink = Drink(name: "特调", type: .other, sortOrder: 0)
+        drink.customIconPath = "\(drink.id.uuidString).jpg"
+        context.insert(drink)
+        try context.save()
+
+        let second = try PersistentStore.makeContainer(at: storeURL)
+        let restored = try XCTUnwrap(ModelContext(second).fetch(FetchDescriptor<Drink>()).first)
+
+        XCTAssertEqual(restored.icon, .custom(drink.customIconPath!))
+    }
+
+    func test_legacyDrinkStore_lightweightMigrationPreservesExistingName() throws {
+        let legacySchema = Schema(versionedSchema: DrinkIconLegacySchema.self)
+        let legacy = try ModelContainer(
+            for: legacySchema,
+            configurations: ModelConfiguration(url: storeURL)
+        )
+        let legacyContext = ModelContext(legacy)
+        legacyContext.insert(DrinkIconLegacySchema.Drink(name: "拿铁", sortOrder: 0))
+        try legacyContext.save()
+
+        let current = try ModelContainer(
+            for: Drink.self,
+            configurations: ModelConfiguration(url: storeURL)
+        )
+        let restored = try XCTUnwrap(ModelContext(current).fetch(FetchDescriptor<Drink>()).first)
+
+        XCTAssertEqual(restored.name, "拿铁")
+    }
+
     func test_completedGrindRecord_snapshotSurvivesAcrossContainerInstances() throws {
         let first = try PersistentStore.makeContainer(at: storeURL)
         let context = ModelContext(first)
@@ -136,5 +183,26 @@ final class PersistenceStoreTests: XCTestCase {
         _ = try SeedData.ensureSeeded(in: context)
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<Drink>()), 1)
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<GrindProfile>()), 1)
+    }
+}
+
+/// 本轮之前的饮品表结构，用于验证新增可选图标字段可轻量迁移。
+private enum DrinkIconLegacySchema: VersionedSchema {
+    static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
+    static var models: [any PersistentModel.Type] { [Drink.self] }
+
+    @Model
+    final class Drink {
+        var id: UUID
+        var name: String
+        var typeRaw: String
+        var sortOrder: Int
+
+        init(name: String, sortOrder: Int) {
+            id = UUID()
+            self.name = name
+            typeRaw = "espresso"
+            self.sortOrder = sortOrder
+        }
     }
 }
