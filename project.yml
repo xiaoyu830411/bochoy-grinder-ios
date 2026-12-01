@@ -1,6 +1,6 @@
 name: BochoyGrinder
 options:
-  bundleIdPrefix: local.bocai
+  bundleIdPrefix: com.yanglinkui.bochoy
   deploymentTarget:
     iOS: "17.0"
   developmentLanguage: en
@@ -19,12 +19,13 @@ targets:
         product: GrinderBLE
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: local.bocai.grinder
+        PRODUCT_BUNDLE_IDENTIFIER: com.yanglinkui.bochoy.grinder
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: XR8GH765LP
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "6.0"
-        GENERATE_INFOPLIST_FILE: YES
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: BochoyGrinder/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: $(PRODUCT_NAME)
         INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: Connect to and control your Bochoy grinder.
         INFOPLIST_KEY_UIBluetoothCentralUsageDescription: Connect to and control your Bochoy grinder.
@@ -45,7 +46,7 @@ targets:
         product: GrinderBLE
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: local.bocai.grinder.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.yanglinkui.bochoy.grinder.tests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "6.0"
   BochoyGrinderUITests:
@@ -58,7 +59,7 @@ targets:
       - target: BochoyGrinder
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: local.bocai.grinder.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: com.yanglinkui.bochoy.grinder.uitests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "6.0"
 schemes:

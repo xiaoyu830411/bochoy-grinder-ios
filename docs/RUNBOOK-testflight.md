@@ -1,0 +1,263 @@
+# TestFlight 外部分发 Runbook（ADR 0008）
+
+目标：从干净源码构建 `com.yanglinkui.bochoy.grinder`，完成真机 BLE 验收、TestFlight 上传、外部 Beta App Review，并在审核通过后开启 50 人上限的公开链接。
+
+> 本文只使用占位符。不得把 `.p8`、Apple 密码、审核联系人手机号、实际公开链接或签名私钥写入仓库。所有 `asc` 调用均设置 `DO_NOT_TRACK=1`；网页会话只用于一次性初始化，后续优先使用公开 API。
+
+## 1. 固定配置与前置条件
+
+- App：中文“菠菜研磨”／英文“Bochoy Grinder”。
+- Bundle ID：`com.yanglinkui.bochoy.grinder`。
+- 版本：`BochoyGrinder/Info.plist` 是唯一版本来源，首版 `0.1 (1)`。
+- App Store Connect：主要语言 `zh-Hans`，SKU `bochoy-grinder-ios-001`，完全访问权限。
+- 外部群组：“CRYSTAL 用户测试”；Open to Anyone，上限 50，审核通过后开启链接。
+- Team：`XR8GH765LP`；Xcode 自动签名。临时 Admin Key 不得用于证书或描述文件。
+- 工具：XcodeGen、Xcode 26+、`asc` 7.9+。构建产物放 `.build/testflight/`，该目录已被 Git 忽略。
+
+一次性初始化前：
+
+```bash
+export DO_NOT_TRACK=1
+asc web auth status
+asc web agreements status
+asc web business dsa status
+```
+
+许可协议必须有效。当前只分发 TestFlight、不上架欧盟 App Store，按 ADR 0008 由 Account Holder 或 Admin 在 App Store Connect 官方页面申报非交易者；不要由自动化代替本人作法律声明。未来上架欧盟前重新评估。
+
+## 2. 一次性创建密钥与 Bundle ID
+
+以下命令中的 Key ID、Issuer ID 和文件路径只保留在本机，不复制进文档或 Git：
+
+```bash
+asc web api-keys create --name "bochoy-bootstrap-admin" \
+  --role ADMIN --output-dir ~/.asc/keys
+asc web api-keys create --name "bochoy-app-manager" \
+  --role APP_MANAGER --output-dir ~/.asc/keys
+
+asc auth login --name bochoy-bootstrap-admin \
+  --key-id <ADMIN_KEY_ID> --issuer-id <ISSUER_ID> \
+  --private-key ~/.asc/keys/AuthKey_<ADMIN_KEY_ID>.p8 --network
+asc auth login --name bochoy-app-manager \
+  --key-id <APP_MANAGER_KEY_ID> --issuer-id <ISSUER_ID> \
+  --private-key ~/.asc/keys/AuthKey_<APP_MANAGER_KEY_ID>.p8 --network
+```
+
+注册并读回 Explicit iOS Bundle ID；先 list 避免重复创建：
+
+```bash
+asc --profile bochoy-bootstrap-admin bundle-ids list
+asc --profile bochoy-bootstrap-admin bundle-ids create \
+  --identifier com.yanglinkui.bochoy.grinder \
+  --name "Bochoy Grinder" --platform IOS
+asc --profile bochoy-bootstrap-admin bundle-ids list
+```
+
+如果目标 ID 已存在，先确认归属；与本流程完全匹配才复用，其他冲突停止并询问。BLE 后台模式在 Info.plist 声明，不额外注册 Associated Domains 等能力。
+
+确认 Bundle ID 后立即撤销 Admin，并移除其本地凭证：
+
+```bash
+asc web api-keys revoke --key-id <ADMIN_KEY_ID> --type team --confirm
+asc auth logout --name bochoy-bootstrap-admin --confirm
+# 只删除本次创建的已撤销 Admin .p8；路径必须先核对。
+rm -i ~/.asc/keys/AuthKey_<ADMIN_KEY_ID>.p8
+```
+
+App Manager `.p8` 在 Keychain 验证成功后也可删除，长期凭证保留在系统 Keychain。所有后续命令显式使用 `--profile bochoy-app-manager`。
+
+## 3. 配置与完整自动化验证
+
+修改 `project.yml` 或新增文件后重新生成工程，不直接编辑被 Git 忽略的 `.xcodeproj`：
+
+```bash
+xcodegen generate
+swift test --package-path Packages/GrinderBLE
+xcodebuild test -project BochoyGrinder.xcodeproj -scheme BochoyGrinder \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+  -only-testing:BochoyGrinderTests
+xcodebuild test -project BochoyGrinder.xcodeproj -scheme BochoyGrinder \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+  -only-testing:BochoyGrinderUITests
+```
+
+- 发布配置测试位于 `BochoyGrinderTests/ReleaseConfigurationTests.swift`，覆盖正式 Bundle ID、`0.1 (1)`、出口合规、隐私清单，以及手写 Info.plist 下必须显式保留的 `UILaunchScreen`／`UIApplicationSceneManifest`。App target 使用 `INFOPLIST_FILE` 和 `GENERATE_INFOPLIST_FILE = NO`；不要只添加 `INFOPLIST_FILE` 而继续保持自动生成，否则 Xcode 会忽略手写 plist。
+- UI 测试必须完整执行；自动化环境有单次命令时限时按类／用例分批，不得删减范围。
+- XCUITest 必须独占目标模拟器。开始前检查其他项目的 `xcodebuild`／XCTRunner；不得强杀其他会话的进程，先协调独占窗口。失败日志若出现其他 App 的 Bundle ID、App 被切到后台或点击坐标落到其他 App，先将该轮标记为环境无效，不得算作产品回归或通过结果。
+- 校验 `PrivacyInfo.xcprivacy`、`Info.plist`、本地化 JSON 和 `git diff --check`。
+
+后续上传需要递增 Build：先在发布配置测试中加入新 Build 的期望并看到断言失败，再修改 `Info.plist` 的 `CFBundleVersion` 使其通过。Apple 不接受同一 App 版本下重复 Build 号。
+
+## 4. 新 Bundle ID 真机验收
+
+使用已授权 iPhone 和 Mac `bochoy-grinder-emulator`。此轮只授权一次新包安装；额外安装需重新询问。设备需连接、解锁并信任，Xcode 必须能用团队自动签名。
+
+```bash
+cd /Users/jonas/Projects/bochoy-grinder-emulator
+bash Scripts/build.sh debug
+bash Scripts/run.sh
+```
+
+另开终端：
+
+```bash
+cd /Users/jonas/Projects/bochoy-grinder-ios
+xcodebuild -project BochoyGrinder.xcodeproj -scheme BochoyGrinder \
+  -configuration Debug -destination 'platform=iOS,id=<COREDEVICE_ID>' \
+  -derivedDataPath .build/testflight/DerivedData \
+  -allowProvisioningUpdates build
+xcrun devicectl device install app --device <COREDEVICE_ID> \
+  .build/testflight/DerivedData/Build/Products/Debug-iphoneos/BochoyGrinder.app
+xcrun devicectl device process launch --device <COREDEVICE_ID> \
+  com.yanglinkui.bochoy.grinder
+```
+
+验收并保留模拟器 JSONL 日志：
+
+1. 新 App 空数据首次启动、real 模式、无示例饮品／配置；旧 `local.bocai.grinder` 及其数据不变。两者名称和图标相同，不要误开旧包。
+2. 蓝牙权限、首次配对、连接和 `SYS_STATE` 主动读取。
+3. 参数写入／回读、刀盘调整联锁、App 启动／停止和 App 会话建档。
+4. “禁止 App 启停磨豆机”提示、物理运行不自动建档。
+5. 自动连接、约 30 秒断连窗口和人工处理弹窗；未实际执行的项目明确标为未验收。
+
+这只是 iPhone + Mac 模拟器 BLE 验收，不等于真实磨豆机机械验收。若自动签名要求 Xcode 账号，由账号本人在 Xcode Settings → Accounts 完成；不得改用 Admin API Key 创建证书。
+
+## 5. 本地提交与 App 记录
+
+真机验收后提交一次 release candidate，归档只能来自干净提交；不合并、不推送。
+
+```bash
+git status --short --branch
+git diff --check
+```
+
+创建 App 记录前先检查 DSA 提示；需要时由用户在官方页面完成非交易者声明：
+
+```bash
+asc web apps create --name "菠菜研磨" \
+  --bundle-id com.yanglinkui.bochoy.grinder \
+  --sku bochoy-grinder-ios-001 --primary-locale zh-Hans \
+  --platform IOS --version 0.1 --access full \
+  --auto-rename=false --if-exists fail
+asc --profile bochoy-app-manager apps list \
+  --bundle-id com.yanglinkui.bochoy.grinder
+```
+
+- `--auto-rename=false` 和 `--version 0.1` 必须显式传入，避免 CLI 默认改名或使用 `1.0`。
+- 名称、Bundle ID、SKU 或权限冲突均停止询问，不自动换名、不临时提高 Admin 权限。
+- 记录返回的 `APP_ID` 仅用于本机环境变量，不写入仓库。
+
+App 记录及所有网页操作确认成功后，最后清理本账号网页凭证：
+
+```bash
+asc web auth logout --apple-id <APPLE_ACCOUNT_EMAIL> --forget-password --confirm
+```
+
+不要使用 `--all`。清理后任何网页操作重试都可能要求用户重新进行 2FA。
+
+## 6. 归档、导出和上传
+
+```bash
+xcodebuild -project BochoyGrinder.xcodeproj -scheme BochoyGrinder \
+  -configuration Release -destination 'generic/platform=iOS' \
+  -derivedDataPath .build/testflight/DerivedData \
+  -archivePath .build/testflight/BochoyGrinder.xcarchive \
+  -allowProvisioningUpdates archive
+
+asc xcode export-options generate \
+  --archive-path .build/testflight/BochoyGrinder.xcarchive \
+  --method app-store-connect --signing-style automatic \
+  --team-id XR8GH765LP --output-path .build/testflight/ExportOptions.plist
+
+xcodebuild -exportArchive \
+  -archivePath .build/testflight/BochoyGrinder.xcarchive \
+  -exportPath .build/testflight/export \
+  -exportOptionsPlist .build/testflight/ExportOptions.plist \
+  -allowProvisioningUpdates
+
+asc --profile bochoy-app-manager ipa-info --ipa .build/testflight/export/BochoyGrinder.ipa
+asc --profile bochoy-app-manager xcode validate \
+  --ipa .build/testflight/export/BochoyGrinder.ipa
+asc --profile bochoy-app-manager publish testflight --app <APP_ID> \
+  --ipa .build/testflight/export/BochoyGrinder.ipa --upload-only --wait
+```
+
+检查 IPA：Bundle ID、`0.1 (1)`、图标、`PrivacyInfo.xcprivacy`、`ITSAppUsesNonExemptEncryption = false` 和签名。等待 processing 完成，通过 `asc builds list/info` 取得 `BUILD_ID`；未处理成功不得提交审核。
+
+## 7. 中文测试资料与英文审核备注
+
+Beta App Description 应包含：CRYSTAL BLE 配对、饮品／豆子／配置和研磨记录、本机数据、iOS 17+、真实磨豆机要求、卸载删除本机数据、构建 90 天过期。反馈邮箱使用项目所有者确认的 Apple Developer 账号邮箱。
+
+```bash
+asc --profile bochoy-app-manager testflight app-localizations create \
+  --app <APP_ID> --locale zh-Hans \
+  --description @file:.build/testflight/beta-description.zh-Hans.txt \
+  --feedback-email @env:ASC_FEEDBACK_EMAIL
+
+asc --profile bochoy-app-manager builds test-notes create \
+  --build-id <BUILD_ID> --locale zh-Hans \
+  --whats-new @file:.build/testflight/what-to-test.zh-Hans.txt
+```
+
+What to Test 覆盖：首次配对、参数同步、App 启停与建档、禁止 App 启停、物理运行不建档、自动重连，以及 TestFlight 截图／崩溃反馈。
+
+审核备注使用英文：无账号、无服务器、无 demo account；完整功能需要 CRYSTAL 硬件；列出配对→同步→启停步骤；解释 `bluetooth-central` 只用于活跃研磨状态通知，相机照片只留本机。首次不提交视频，Apple 要求时另行取得授权。
+
+```bash
+asc --profile bochoy-app-manager testflight review view --app <APP_ID>
+asc --profile bochoy-app-manager testflight review edit --id <DETAIL_ID> \
+  --contact-first-name <FIRST_NAME> --contact-last-name <LAST_NAME> \
+  --contact-email @env:ASC_FEEDBACK_EMAIL --contact-phone @env:ASC_REVIEW_PHONE \
+  --demo-account-required false \
+  --notes @file:.build/testflight/review-notes.en.txt
+```
+
+手机号通过本机安全输入放进环境变量，不写入文件、命令历史或 Git；输出不得公开粘贴。`demoAccountRequired` 必须为 false。
+
+## 8. 外部群组、审核和公开链接
+
+先创建不开放链接的外部群组：
+
+```bash
+asc --profile bochoy-app-manager testflight groups list --app <APP_ID>
+asc --profile bochoy-app-manager testflight groups create \
+  --app <APP_ID> --name "CRYSTAL 用户测试" --feedback-enabled
+
+asc --profile bochoy-app-manager builds add-groups \
+  --build-id <BUILD_ID> --group <GROUP_ID>
+asc --profile bochoy-app-manager testflight review submit \
+  --build-id <BUILD_ID> --confirm
+```
+
+不发送额外 tester notification。只读跟踪状态：
+
+```bash
+asc --profile bochoy-app-manager testflight review submissions list --build-id <BUILD_ID>
+asc --profile bochoy-app-manager testflight distribution view --build-id <BUILD_ID>
+```
+
+审核拒绝或需要补充材料时停止，不开放链接。审核通过后才启用 Open to Anyone 和 50 人上限：
+
+```bash
+asc --profile bochoy-app-manager testflight groups edit --id <GROUP_ID> \
+  --public-link-enabled --public-link-limit-enabled --public-link-limit 50
+asc --profile bochoy-app-manager testflight groups view --id <GROUP_ID>
+asc --profile bochoy-app-manager testflight groups recruitment view --group-id <GROUP_ID>
+```
+
+确认无招募筛选条件、构建可用和人数上限后，只把实际链接交给项目所有者私下分享；链接不写入本文或 Git。
+
+## 9. 排错与恢复
+
+- **重试**：先 list/read 已存在资源，避免重复创建 App、群组或审核提交。Apple App ID／App 记录不得自动删除。
+- **上传校验失败**：修复后按 TDD 递增 Build，再归档上传；不能重用旧 Build 号。
+- **审核拒绝**：读取 submission 详情。元数据修正可不换 Build；产品代码修改、视频上传或新增公开发布必须另行授权。
+- **链接需要关闭**：`asc --profile bochoy-app-manager testflight groups edit --id <GROUP_ID> --public-link-enabled=false`。已启用链接的停用需项目所有者授权。
+- **网页会话已清理**：需要新建 App、创建／撤销 Key 等网页操作时，由用户重新 `asc web auth login` 和 2FA；普通上传和状态查询不需要网页会话。
+- **90 天过期**：递增 Build 并上传新包，测试员通过 TestFlight 更新。
+
+## 已知边界
+
+- 新旧 App 不共享容器，不做数据迁移；旧 App 不得为“清理同名图标”而擅自删除。
+- 公开链接测试员匿名，最多 50 人；链接只私下分享，不公开发布。
+- 本 Runbook 不涉及正式 App Store 上架、App 隐私营养标签、欧盟交易者联系方式公开或 App Store 审核提交。

@@ -20,12 +20,21 @@
 	<string>0.1</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connect to and control your Bochoy grinder.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Camera access is used to photograph coffee beans and drink icons. Photos stay on this device.</string>
 	<key>UIApplicationSceneManifest_Generation</key>
 	<true/>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+		<key>UISceneConfigurations</key>
+		<dict/>
+	</dict>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>
@@ -34,6 +43,8 @@
 	<string>Connect to and control your Bochoy grinder.</string>
 	<key>UILaunchScreen_Generation</key>
 	<true/>
+	<key>UILaunchScreen</key>
+	<dict/>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
