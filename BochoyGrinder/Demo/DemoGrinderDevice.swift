@@ -95,6 +95,13 @@ actor DemoGrinderDevice {
             systemState = 1
             await syncRegisters()
             await transport.simulateNotification(characteristic: .systemState, value: 1)
+            if CommandLine.arguments.contains("-ui-testing-physical-auto-finish") {
+                sessionEndTask = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    await self?.finishSession()
+                }
+            }
         }
     }
 

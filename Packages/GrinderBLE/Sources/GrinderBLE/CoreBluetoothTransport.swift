@@ -165,6 +165,7 @@ public final class CoreBluetoothTransport: NSObject, GATTTransport, @unchecked S
     public func disconnect() {
         let peripheral = lock.withLock { self.peripheral }
         if let peripheral { central.cancelPeripheralConnection(peripheral) }
+        handleDisconnect()
     }
 
     private func ensurePoweredOn() async throws {
@@ -260,15 +261,18 @@ extension CoreBluetoothTransport: CBCentralManagerDelegate {
         let pendingConnect = connectContinuation
         let pendingServices = servicesContinuation
         let pendingCharacteristics = characteristicsContinuation
+        let pendingStateWaiters = stateWaiters
         connectContinuation = nil
         servicesContinuation = nil
         characteristicsContinuation = nil
+        stateWaiters.removeAll()
         self.peripheral = nil
         characteristics.removeAll()
         lock.unlock()
         pendingConnect?.resume(throwing: TransportError.disconnected)
         pendingServices?.resume(throwing: TransportError.disconnected)
         pendingCharacteristics?.resume(throwing: TransportError.disconnected)
+        for waiter in pendingStateWaiters { waiter.resume(throwing: TransportError.disconnected) }
         router.close(TransportError.disconnected)
         broadcaster.finish()
     }

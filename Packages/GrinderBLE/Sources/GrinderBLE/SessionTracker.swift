@@ -4,11 +4,11 @@ import Foundation
 public enum SessionOrigin: String, Equatable, Sendable {
     /// App 滑动启动发起。
     case appInitiated
-    /// 非 App 发起（机身物理按钮），对应"待对账"记录来源（DECISIONS.md §3）。
+    /// 非 App 发起（机身物理按钮），App 层只显示状态，不自动建档（ADR 0007）。
     case physicalButton
 }
 
-/// 会话完成摘要：App 层据此自动建档。
+/// 会话完成摘要：App 层按来源处理，仅 App 发起的会话自动建档（ADR 0007）。
 public struct SessionSummary: Equatable, Sendable {
     public let origin: SessionOrigin
     public let manuallyStopped: Bool

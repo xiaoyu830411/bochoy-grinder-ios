@@ -38,17 +38,20 @@ final class FirstPairingOnboardingStore {
     }
 }
 
-/// 每次冷启动独立的重连提示状态；忽略不写入持久化，下次启动仍会询问。
+/// 每轮前台自动重连独立的提示状态；忽略不写入持久化，下次冷启动或回前台仍可询问。
 @MainActor
 @Observable
 final class ReconnectPromptState {
     private(set) var isDismissed = false
 
-    func shouldShow(mode: AppModel.Mode, pendingCount: Int) -> Bool {
-        mode == .real && pendingCount > 0 && !isDismissed
+    func shouldShow(
+        mode: AppModel.Mode, pendingCount: Int, automaticReconnectTimedOut: Bool = false
+    ) -> Bool {
+        mode == .real && pendingCount > 0 && automaticReconnectTimedOut && !isDismissed
     }
 
     func dismiss() { isDismissed = true }
+    func reset() { isDismissed = false }
 }
 
 /// 首次配对的设备选择与命名草稿；连接动作由 AppModel 提供。

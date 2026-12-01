@@ -16,6 +16,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
                 bagIds: [], bagNames: [], grinderName: "CRYSTAL-E57C", referenceDose: 18
             )
         },
+        controlPreferences: GrinderControlPreferenceStore? = nil,
         diagnostics: DiagnosticLog? = nil
     ) throws -> (GrindSessionCoordinator, FakeTransport, ModelContext) {
         let container = try ModelContainer(
@@ -26,7 +27,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let fake = FakeTransport()
         let coordinator = GrindSessionCoordinator(
             transport: fake, modelContext: context, contextProvider: contextProvider,
-            diagnostics: diagnostics
+            controlPreferences: controlPreferences, diagnostics: diagnostics
         )
         return (coordinator, fake, context)
     }
@@ -39,6 +40,25 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
+    }
+
+    func test_enablingAppControlWhileReady_preventsStartWithoutWritingCommand() async throws {
+        let suiteName = "GrindSessionCoordinatorTests.Preferences.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let preferences = GrinderControlPreferenceStore(defaults: defaults)
+        let (sut, fake, _) = try makeSUT(controlPreferences: preferences)
+        try await sut.connect()
+        await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sut.send(params)
+        try await completeParameterAdjustment(fake)
+        preferences.isAppControlDisabled = true
+
+        await sut.start()
+
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+        let operations = await fake.snapshotOps()
+        XCTAssertFalse(operations.contains(.write(.bootSign, 3)))
     }
 
     func test_start_afterTransportDisconnect_doesNotWriteSmartStart() async throws {
@@ -70,6 +90,57 @@ final class GrindSessionCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(sut.pushedParameters, params)
         XCTAssertEqual(sut.pushedCountdownSeconds, 14.5)
+    }
+
+    func test_connectWhenPhysicalSessionAlreadyRunning_exposesPhysicalActivity() async throws {
+        let (sut, fake, _) = try makeSUT()
+        await fake.setReadValues([.systemState: 1])
+
+        try await sut.connect()
+
+        XCTAssertTrue(sut.isPhysicalSessionActive)
+    }
+
+    func test_unknownStateDuringPhysicalSession_hidesPhysicalActivity() async throws {
+        let (sut, fake, _) = try makeSUT()
+        try await sut.connect()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        XCTAssertTrue(sut.isPhysicalSessionActive, "测试前置条件：物理运行已经开始")
+
+        await fake.simulateNotification(characteristic: .systemState, value: 2)
+        try await settle()
+
+        XCTAssertFalse(sut.isPhysicalSessionActive)
+    }
+
+    func test_disconnectDuringPhysicalSession_clearsPhysicalActivity() async throws {
+        let (sut, fake, _) = try makeSUT()
+        try await sut.connect()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        XCTAssertTrue(sut.isPhysicalSessionActive, "测试前置条件：物理运行已经开始")
+
+        await fake.reset()
+        try await settle()
+
+        XCTAssertFalse(sut.isPhysicalSessionActive)
+        XCTAssertNil(sut.systemState)
+    }
+
+    func test_physicalStartBeforeSynchronization_requiresManualResyncAfterIdle() async throws {
+        let (sut, fake, _) = try makeSUT()
+        try await sut.connect()
+        sut.beginPreparation(params)
+
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+
+        XCTAssertEqual(sut.phase, .failure("ready.resyncRequired"))
+        XCTAssertEqual(sut.pushedParameters, params)
+        XCTAssertFalse(sut.isReadyForStart)
     }
 
     func test_beginPreparation_capturesSnapshotWithoutTransportWrites() async throws {
@@ -183,7 +254,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         await fake.setWriteDelayNanos(50_000_000)
 
         let sendTask = Task { await sut.send(params, localCountdownSeconds: 14.5) }
-        try await Task.sleep(nanoseconds: 20_000_000)
+        try await Task.sleep(nanoseconds: 80_000_000)
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         await sendTask.value
 
@@ -214,7 +285,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         XCTAssertFalse(sut.showsQuickCapture)
     }
 
-    func test_applyWriteFailureBeforeAdjustment_nextPhysicalSessionStillCreatesRecord() async throws {
+    func test_applyWriteFailureBeforeAdjustment_nextPhysicalSessionDoesNotCreateRecord() async throws {
         let (sut, fake, context) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
@@ -227,8 +298,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
 
-        let records = try context.fetch(FetchDescriptor<GrindRecord>())
-        XCTAssertEqual(records.first?.origin, .physicalSession)
+        XCTAssertTrue(try context.fetch(FetchDescriptor<GrindRecord>()).isEmpty)
     }
 
     func test_cancelDuringBootSign5Adjustment_lateIdleDoesNotRecordOrReopenPreparation() async throws {
@@ -274,7 +344,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         XCTAssertFalse(operations.contains { if case .write = $0 { true } else { false } })
     }
 
-    func test_physicalGrindingBeforeStart_keepsReadyUIUnchanged() async throws {
+    func test_physicalGrindingWhileReady_exposesPhysicalActivityWithoutCreatingAppSession() async throws {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
@@ -285,12 +355,12 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         try await settle()
 
         XCTAssertEqual(sut.phase, .readyToStart(params))
-        XCTAssertEqual(sut.systemState, .idle)
-        XCTAssertTrue(sut.isReadyForStart)
-        XCTAssertFalse(sut.showsQuickCapture)
+        XCTAssertEqual(sut.systemState, .grinding)
+        XCTAssertTrue(sut.isPhysicalSessionActive)
+        XCTAssertFalse(sut.isReadyForStart)
     }
 
-    func test_physicalSessionBeforeStart_recordsInBackgroundWithoutChangingReadyUI() async throws {
+    func test_physicalSessionBeforeStart_doesNotCreateRecordOrQuickCapture() async throws {
         let (sut, fake, context) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
@@ -302,9 +372,8 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
 
-        let record = try XCTUnwrap(context.fetch(FetchDescriptor<GrindRecord>()).first)
-        XCTAssertEqual(record.origin, .physicalSession)
-        XCTAssertEqual(record.localCountdownSeconds, 12)
+        XCTAssertTrue(try context.fetch(FetchDescriptor<GrindRecord>()).isEmpty)
+        XCTAssertNil(sut.completedRecord)
         XCTAssertEqual(sut.phase, .readyToStart(params))
         XCTAssertEqual(sut.pushedCountdownSeconds, 14.5)
         XCTAssertFalse(sut.showsQuickCapture)
@@ -655,7 +724,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         XCTAssertTrue(exported.contains("CRYSTAL-E57C"))
     }
 
-    func test_physicalSession_keepsGrinderNameButNeverUsesCurrentConfig() async throws {
+    func test_physicalSession_doesNotCreateRecordWithCurrentConfig() async throws {
         let (sut, fake, context) = try makeSUT()
         try await sut.connect()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
@@ -663,10 +732,8 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
 
-        let record = try XCTUnwrap(context.fetch(FetchDescriptor<GrindRecord>()).first)
-        XCTAssertEqual(record.grinderName, "CRYSTAL-E57C")
-        XCTAssertNil(record.configId)
-        XCTAssertNil(record.configName)
+        XCTAssertTrue(try context.fetch(FetchDescriptor<GrindRecord>()).isEmpty)
+        XCTAssertNil(sut.completedRecord)
     }
 
     func test_fullFlow_startThenIdle_createsAppSessionRecord_showsQuickCapture() async throws {
@@ -792,12 +859,17 @@ final class GrindSessionCoordinatorTests: XCTestCase {
     func test_sessionCompletion_exposesCreatedRecordForQuickCapture() async throws {
         let (sut, fake, context) = try makeSUT()
         try await sut.connect()
+        await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sut.send(params)
+        try await completeParameterAdjustment(fake)
+        await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await settle()
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
 
         let record = try XCTUnwrap(context.fetch(FetchDescriptor<GrindRecord>()).first)
+        XCTAssertEqual(record.origin, .appSession)
         XCTAssertEqual(sut.completedRecord?.id, record.id)
     }
 
@@ -817,7 +889,33 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(records.first?.manuallyStopped, true, "手动停止也建档，带标记")
     }
 
-    func test_physicalButtonSession_createsPendingPhysicalRecord() async throws {
+    func test_stop_duringPhysicalSession_doesNotWriteStopCommand() async throws {
+        let (sut, fake, _) = try makeSUT()
+        try await sut.connect()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+
+        try await sut.stop()
+
+        let operations = await fake.snapshotOps()
+        XCTAssertFalse(operations.contains(.write(.bootSign, 4)))
+        XCTAssertTrue(sut.isPhysicalSessionActive)
+    }
+
+    func test_physicalSessionCompletion_clearsPhysicalActivity() async throws {
+        let (sut, fake, _) = try makeSUT()
+        try await sut.connect()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        XCTAssertTrue(sut.isPhysicalSessionActive, "测试前置条件：物理运行已经开始")
+
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+
+        XCTAssertFalse(sut.isPhysicalSessionActive)
+    }
+
+    func test_physicalButtonSession_doesNotCreateRecord() async throws {
         let (sut, fake, context) = try makeSUT()
         try await sut.connect()
         // 不经过 send/start：用户按了机身上的按钮
@@ -825,10 +923,9 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         try await settle()
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
-        let records = try context.fetch(FetchDescriptor<GrindRecord>())
-        XCTAssertEqual(records.count, 1)
-        XCTAssertEqual(records.first?.origin, .physicalSession)
-        XCTAssertNil(records.first?.configId, "物理研磨无配置上下文，留待对账")
-        XCTAssertTrue(records.first?.pending ?? false)
+
+        XCTAssertTrue(try context.fetch(FetchDescriptor<GrindRecord>()).isEmpty)
+        XCTAssertNil(sut.completedRecord)
+        XCTAssertFalse(sut.showsQuickCapture)
     }
 }

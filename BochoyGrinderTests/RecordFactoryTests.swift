@@ -2,7 +2,7 @@ import XCTest
 import GrinderBLE
 @testable import BochoyGrinder
 
-/// DECISIONS.md §3 / ADR 0006：自动建档与待补规则。
+/// DECISIONS.md §3 / ADR 0006、0007：App 会话建档、待补与历史物理来源映射。
 final class RecordFactoryTests: XCTestCase {
 
     private let params = GrindParameters(grind: 830, motor: 1200, feed: 88)
@@ -58,7 +58,7 @@ final class RecordFactoryTests: XCTestCase {
         XCTAssertEqual(record.origin, .physicalSession)
         XCTAssertNil(record.configId)
         XCTAssertNil(record.configName)
-        XCTAssertTrue(record.pending, "物理按钮研磨生成待对账记录（DECISIONS §3）")
+        XCTAssertTrue(record.pending, "既有物理来源记录仍保留待补状态；新物理运行不会调用此映射")
     }
 
     func test_appSession_recordSnapshotsCountdownUsedForSession() {

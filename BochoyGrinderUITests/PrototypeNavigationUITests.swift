@@ -90,6 +90,42 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
+    func test_settingsAppControlToggle_canBeEnabled() {
+        let app = launchApp()
+        app.buttons["nav.settings"].tap()
+
+        let toggle = app.switches["settings.appControl.toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        capture("settings-toggle-after")
+
+        let enabled = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == '1'"), object: toggle
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 2), .completed)
+    }
+
+    @MainActor
+    func test_appControlDisabled_readyShowsPhysicalPromptWithoutAnyStartControl() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-accessibility"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        let toggle = app.switches["settings.appControl.toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+
+        openReadyForStart(in: app)
+
+        XCTAssertTrue(app.staticTexts["请在磨豆机上点击启动"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.descendants(matching: .any)["slide.start.track"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["slide.start.handle"].exists)
+        XCTAssertFalse(app.buttons["slide.start.accessible"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+        capture("ready-physical-only")
+    }
+
+    @MainActor
     func test_demoSession_stopCaptureAndRecordDetail_usePrototypeScreens() {
         let app = launchApp()
 
@@ -957,10 +993,43 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
-    func test_coldLaunchReconnect_listsAllPairedAndIgnoreKeepsLibraryAccessible() {
+    func test_coldLaunchReconnect_automaticallyConnectsWithoutShowingPrompt() {
         let app = XCUIApplication()
         app.launchArguments = [
             "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-reconnect"
+        ]
+        app.launch()
+
+        XCTAssertTrue(app.buttons["新建饮品"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.descendants(matching: .any)["reconnect.prompt"].waitForExistence(timeout: 1))
+        app.buttons["nav.settings"].tap()
+        for name in ["吧台磨", "手冲磨"] {
+            let cell = app.cells.containing(.staticText, identifier: name).firstMatch
+            XCTAssertTrue(cell.staticTexts["已连接"].waitForExistence(timeout: 3))
+        }
+    }
+
+    @MainActor
+    func test_reconnectTimeout_promptUsesSixtyPercentScreenHeight() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-reconnect",
+            "-ui-testing-reconnect-fail-once"
+        ]
+        app.launch()
+
+        let sheet = app.descendants(matching: .any)["reconnect.sheet"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 6))
+        let screenHeight = app.windows.firstMatch.frame.height
+        XCTAssertEqual(sheet.frame.height, screenHeight * 0.6, accuracy: screenHeight * 0.06)
+    }
+
+    @MainActor
+    func test_coldLaunchReconnect_listsAllPairedAndIgnoreKeepsLibraryAccessible() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-reconnect",
+            "-ui-testing-reconnect-fail-once"
         ]
         app.launch()
 
@@ -977,7 +1046,8 @@ final class PrototypeNavigationUITests: XCTestCase {
     func test_coldLaunchReconnect_connectOneRemovesItAndKeepsOtherDevicePending() {
         let app = XCUIApplication()
         app.launchArguments = [
-            "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-reconnect"
+            "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-reconnect",
+            "-ui-testing-reconnect-fail-once"
         ]
         app.launch()
         let prompt = app.descendants(matching: .any)["reconnect.prompt"]
@@ -995,7 +1065,8 @@ final class PrototypeNavigationUITests: XCTestCase {
     func test_coldLaunchReconnect_connectAllRestoresEveryDevice() {
         let app = XCUIApplication()
         app.launchArguments = [
-            "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-reconnect"
+            "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-reconnect",
+            "-ui-testing-reconnect-fail-once"
         ]
         app.launch()
         let prompt = app.descendants(matching: .any)["reconnect.prompt"]
@@ -1154,36 +1225,64 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
-    func test_physicalGrindingDuringPreparation_doesNotInterruptReadyOrShowCountdown() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-physical-start-after-send"]
-        app.launch()
-        openReadyForStart(in: app)
-
-        XCTAssertTrue(app.staticTexts["磨豆机已准备好"].exists)
-        XCTAssertTrue(app.descendants(matching: .any)["ready.parameters.complete"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
-        XCTAssertTrue(app.buttons["slide.start.handle"].isEnabled)
-    }
-
-    @MainActor
-    func test_slideWhilePhysicalSessionBusy_showsBusyWithoutCountdown() {
+    func test_physicalGrindingDuringPreparation_showsOnlyStatusWithoutStartControls() {
         let app = XCUIApplication()
         app.launchArguments = [
             "-ui-testing-in-memory", "-ui-testing-accessibility", "-ui-testing-physical-start-after-send"
         ]
         app.launch()
-        openReadyForStart(in: app)
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
 
-        app.buttons["slide.start.accessible"].tap()
+        XCTAssertTrue(app.staticTexts["磨豆中"].firstMatch.waitForExistence(timeout: 9))
+        XCTAssertTrue(app.descendants(matching: .any)["ready.parameters.complete"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["slide.start.track"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["slide.start.handle"].exists)
+        XCTAssertFalse(app.buttons["slide.start.accessible"].exists)
+        XCTAssertFalse(app.buttons["停止研磨"].exists)
+        capture("ready-physical-running")
+    }
 
-        let alert = app.alerts["磨豆机正在忙"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 3))
+    @MainActor
+    func test_physicalCompletionInAppMode_restoresSlideStartWithoutQuickCapture() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-in-memory", "-ui-testing-accessibility", "-ui-testing-physical-start-after-send",
+            "-ui-testing-physical-auto-finish"
+        ]
+        app.launch()
+        sendCurrentProfile(in: app)
+        XCTAssertTrue(app.staticTexts["磨豆中"].firstMatch.waitForExistence(timeout: 9))
+
+        XCTAssertTrue(app.staticTexts["磨豆机已准备好"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["slide.start.accessible"].isEnabled)
+        XCTAssertFalse(app.staticTexts["补录本次研磨"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
-        alert.buttons["好"].tap()
-        XCTAssertTrue(app.staticTexts["研磨参数已装填"].exists)
-        XCTAssertFalse(app.buttons["slide.start.handle"].isEnabled)
-        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+    }
+
+    @MainActor
+    func test_physicalCompletionWithAppControlDisabled_restoresPhysicalPrompt() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-in-memory", "-ui-testing-physical-start-after-send", "-ui-testing-physical-auto-finish"
+        ]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        let toggle = app.switches["settings.appControl.toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        sendCurrentProfile(in: app)
+        XCTAssertTrue(app.staticTexts["磨豆中"].firstMatch.waitForExistence(timeout: 9))
+
+        XCTAssertTrue(app.staticTexts["请在磨豆机上点击启动"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.descendants(matching: .any)["slide.start.handle"].exists)
+        XCTAssertFalse(app.staticTexts["补录本次研磨"].exists)
     }
 
     @MainActor
@@ -1670,6 +1769,17 @@ final class PrototypeNavigationUITests: XCTestCase {
         let current = (field.value as? String) ?? ""
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
         field.typeText(text)
+    }
+
+    @MainActor
+    private func sendCurrentProfile(in app: XCUIApplication) {
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
     }
 
     @MainActor

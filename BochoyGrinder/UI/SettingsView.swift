@@ -59,6 +59,31 @@ struct SettingsView: View {
                     }
 
                     Section {
+                        Toggle(isOn: Binding(
+                            get: { model.controlPreferences.isAppControlDisabled },
+                            set: { model.controlPreferences.isAppControlDisabled = $0 }
+                        )) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("settings.appControlDisabled")
+                                    .font(.system(size: 14, weight: .semibold))
+                                Text("settings.appControlDisabled.hint")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Theme.muted)
+                            }
+                        }
+                        .tint(Theme.accent)
+                        .accessibilityIdentifier("settings.appControl.toggle")
+                        .listRowBackground(Theme.bg)
+                        .listRowSeparatorTint(Theme.line)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 22, bottom: 8, trailing: 22))
+                    } header: {
+                        Text("settings.control")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+                            .textCase(nil)
+                    }
+
+                    Section {
                         Button {
                             Task {
                                 let text = await model.exportDiagnostics()

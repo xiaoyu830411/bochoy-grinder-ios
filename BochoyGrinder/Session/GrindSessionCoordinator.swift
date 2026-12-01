@@ -3,7 +3,8 @@ import SwiftData
 import GrinderBLE
 
 /// 纵切面会话编排（DECISIONS.md §4）：
-/// 连接 → 发送（回读校验，未到位不得启动）→ 启动 → 状态驱动会话 → 自动建档 + 快捷补录。
+/// 连接 → 发送（回读校验，未到位不得启动）→ App 或机身启动 → 状态驱动；
+/// 仅 App 发起的会话自动建档并快捷补录，物理运行只显示状态（ADR 0007）。
 @MainActor
 @Observable
 final class GrindSessionCoordinator {
@@ -23,12 +24,20 @@ final class GrindSessionCoordinator {
     private let diagnostics: DiagnosticLog?
     private let modelContext: ModelContext
     private let contextProvider: () -> RecordFactory.ConfigContext
+    private let controlPreferences: GrinderControlPreferenceStore?
     private(set) var pushedParameters: GrindParameters?
     private(set) var pushedCountdownSeconds: Double?
     private var pushedContext: RecordFactory.ConfigContext?
     private var parameterAdjustmentInProgress = false
     private var parameterAdjustmentVerified = false
     private var physicalGrinderName: String?
+    var isPhysicalSessionActive: Bool {
+        guard isConnected, systemState == .grinding, !parameterAdjustmentInProgress else { return false }
+        switch phase {
+        case .starting, .grinding: return false
+        case .idle, .awaitingSync, .sending, .readyToStart, .failure: return true
+        }
+    }
     private(set) var completedRecord: GrindRecord?
     private var eventsTask: Task<Void, Never>?
     private var stateTask: Task<Void, Never>?
@@ -54,6 +63,7 @@ final class GrindSessionCoordinator {
         if case .readyToStart = phase { return true }
         return false
     }
+    var isAppControlDisabled: Bool { controlPreferences?.isAppControlDisabled ?? false }
     var deviceName: String?
     var onDisconnect: (() -> Void)?
     var onQuickCapture: ((GrindSessionCoordinator) -> Void)?
@@ -63,6 +73,7 @@ final class GrindSessionCoordinator {
         transport: GATTTransport,
         modelContext: ModelContext,
         contextProvider: @escaping () -> RecordFactory.ConfigContext,
+        controlPreferences: GrinderControlPreferenceStore? = nil,
         diagnostics: DiagnosticLog? = nil
     ) {
         self.controller = GrinderController(transport: transport)
@@ -70,6 +81,7 @@ final class GrindSessionCoordinator {
         self.diagnostics = diagnostics
         self.modelContext = modelContext
         self.contextProvider = contextProvider
+        self.controlPreferences = controlPreferences
     }
 
     func connect() async throws {
@@ -201,7 +213,8 @@ final class GrindSessionCoordinator {
 
     /// 仅 readyToStart 状态可启动；启动后等待 SYS_STATE 通知驱动会话页（不做乐观假设）。
     func start() async {
-        guard isConnected, case .readyToStart(let parameters) = phase else { return }
+        guard !isAppControlDisabled,
+              isConnected, case .readyToStart(let parameters) = phase else { return }
         startError = nil
         phase = .starting
         await tracker.markAppInitiatedStart()
@@ -228,6 +241,7 @@ final class GrindSessionCoordinator {
 
     /// 停止：标记手动停止（记录带标记），写 BOOT_SIGN=4（§5.1）。
     func stop() async throws {
+        guard !isPhysicalSessionActive else { return }
         await tracker.markManualStopRequested()
         try await controller.stop()
         await diagnostics?.log(.info, category: "COMMAND", message: "stopCommand")
@@ -252,22 +266,9 @@ final class GrindSessionCoordinator {
         onDisconnect?()
     }
 
-    /// 滑动前的物理研磨只在后台跟踪；App 启动会话仍暴露真实状态。
+    /// 状态通知始终反映真实设备；物理运行不会因此被改写成 App 会话。
     private func updateSystemState(_ state: GrinderSystemState) {
-        guard state == .grinding else {
-            systemState = state
-            return
-        }
-        if parameterAdjustmentInProgress {
-            systemState = state
-            return
-        }
-        switch phase {
-        case .starting, .grinding:
-            systemState = state
-        case .idle, .awaitingSync, .sending, .readyToStart, .failure:
-            break
-        }
+        systemState = state
     }
 
     private func currentContext() -> RecordFactory.ConfigContext {
@@ -281,6 +282,16 @@ final class GrindSessionCoordinator {
         case .sessionStarted(let origin, let at):
             if origin == .physicalButton {
                 physicalGrinderName = currentContext().grinderName
+                if pushedParameters != nil {
+                    switch phase {
+                    case .awaitingSync, .sending, .failure:
+                        // 未完成校验的准备工作不能沿用为下一次启动的就绪承诺。
+                        parameterAdjustmentVerified = false
+                        phase = .failure("ready.resyncRequired")
+                    case .idle, .readyToStart, .starting, .grinding:
+                        break
+                    }
+                }
             } else {
                 phase = .grinding(startedAt: at)
             }
@@ -291,32 +302,39 @@ final class GrindSessionCoordinator {
                 )
             }
         case .sessionCompleted(let summary):
-            let parameters = summary.origin == .appInitiated ? pushedParameters : nil
-            var context = summary.origin == .appInitiated ? pushedContext ?? .empty : .empty
-            if summary.origin == .physicalButton { context.grinderName = physicalGrinderName }
+            // 物理运行只更新设备状态，不生成记录或快捷补录。
+            if summary.origin == .physicalButton {
+                let completedGrinderName = physicalGrinderName
+                Task {
+                    await diagnostics?.log(
+                        .info, category: "SESSION",
+                        message: "sessionCompleted origin=physicalButton device=\(completedGrinderName ?? "—")"
+                    )
+                }
+                physicalGrinderName = nil
+                return
+            }
+            let context = pushedContext ?? .empty
             Task {
                 await diagnostics?.log(
                     .info, category: "SESSION",
-                    message: "sessionCompleted origin=\(summary.origin.rawValue) device=\(context.grinderName ?? "—")"
+                    message: "sessionCompleted origin=appInitiated device=\(context.grinderName ?? "—")"
                 )
             }
             let record = RecordFactory.makeRecord(
-                from: summary, parameters: parameters,
-                localCountdownSeconds: summary.origin == .appInitiated ? pushedCountdownSeconds ?? 12 : 12,
+                from: summary, parameters: pushedParameters,
+                localCountdownSeconds: pushedCountdownSeconds ?? 12,
                 context: context
             )
             completedRecord = record
             modelContext.insert(record)
             try? modelContext.save()
-            physicalGrinderName = nil
-            if summary.origin == .appInitiated {
-                pushedParameters = nil
-                pushedCountdownSeconds = nil
-                pushedContext = nil
-                phase = .idle
-                showsQuickCapture = true
-                onQuickCapture?(self)
-            }
+            pushedParameters = nil
+            pushedCountdownSeconds = nil
+            pushedContext = nil
+            phase = .idle
+            showsQuickCapture = true
+            onQuickCapture?(self)
         case .parameterAdjustmentStarted:
             break
         case .parameterAdjustmentCompleted:

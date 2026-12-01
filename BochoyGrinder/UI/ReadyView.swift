@@ -10,6 +10,7 @@ struct ReadyView: View {
     private var startDisabled: Bool { !model.coordinator.isReadyForStart }
 
     private var failureKey: String? {
+        guard !model.coordinator.isPhysicalSessionActive else { return nil }
         if case .failure(let key) = model.coordinator.phase { return key }
         return nil
     }
@@ -31,16 +32,18 @@ struct ReadyView: View {
                         .foregroundStyle(Theme.accentDark)
 
                     VStack(alignment: .leading, spacing: 9) {
-                        Text(failureKey != nil
+                        Text(model.coordinator.isPhysicalSessionActive ? "ready.physicalGrinding" : (failureKey != nil
                              ? "ready.syncFailedHeading"
-                             : (showsReadyContent ? "ready.heading" : "ready.syncingHeading"))
+                             : (showsReadyContent ? "ready.heading" : "ready.syncingHeading")))
                             .font(.system(size: 28, weight: .bold))
                             .tracking(-0.6)
-                        Text(failureKey != nil
-                             ? "ready.syncFailedHint"
-                             : (showsReadyContent ? "ready.readyHint" : "ready.syncingHint"))
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.muted)
+                        if !model.coordinator.isPhysicalSessionActive {
+                            Text(failureKey != nil
+                                 ? "ready.syncFailedHint"
+                                 : (showsReadyContent ? "ready.readyHint" : "ready.syncingHint"))
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.muted)
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: 16) {
@@ -56,7 +59,11 @@ struct ReadyView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(model.grinderName.isEmpty ? "CRYSTAL" : model.grinderName)
                                     .font(.system(size: 16, weight: .semibold))
-                                if let failureKey {
+                                if model.coordinator.isPhysicalSessionActive {
+                                    Text("ready.physicalGrinding")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Theme.accent)
+                                } else if let failureKey {
                                     Text(LocalizedStringKey(failureKey))
                                         .font(.system(size: 12))
                                         .foregroundStyle(Theme.danger)
@@ -137,24 +144,35 @@ struct ReadyView: View {
                     .disabled(!model.coordinator.isConnected || model.coordinator.pushedParameters == nil)
                     .accessibilityIdentifier("ready.retry")
                 }
-                Text("ready.caption")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.muted)
-                    .frame(maxWidth: .infinity)
-                SlideToStart(disabled: startDisabled) {
-                    Task { await model.coordinator.start() }
-                }
-                Text("ready.physical")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.muted)
-                    .frame(maxWidth: .infinity)
-                if voiceOverEnabled || CommandLine.arguments.contains("-ui-testing-accessibility") {
-                    Button("action.start") {
-                        Task { await model.coordinator.start() }
+                if !model.coordinator.isPhysicalSessionActive {
+                    if model.coordinator.isAppControlDisabled {
+                        if model.coordinator.isReadyForStart {
+                            Text("ready.physicalPrompt")
+                                .font(.system(size: 16, weight: .semibold))
+                                .frame(maxWidth: .infinity, minHeight: 64)
+                                .accessibilityIdentifier("ready.physicalPrompt")
+                        }
+                    } else {
+                        Text("ready.caption")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.muted)
+                            .frame(maxWidth: .infinity)
+                        SlideToStart(disabled: startDisabled) {
+                            Task { await model.coordinator.start() }
+                        }
+                        Text("ready.physical")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.muted)
+                            .frame(maxWidth: .infinity)
+                        if voiceOverEnabled || CommandLine.arguments.contains("-ui-testing-accessibility") {
+                            Button("action.start") {
+                                Task { await model.coordinator.start() }
+                            }
+                            .buttonStyle(SecondaryButtonStyle())
+                            .disabled(startDisabled)
+                            .accessibilityIdentifier("slide.start.accessible")
+                        }
                     }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .disabled(startDisabled)
-                    .accessibilityIdentifier("slide.start.accessible")
                 }
             }
             .padding(.horizontal, 24)

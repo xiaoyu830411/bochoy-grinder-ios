@@ -48,6 +48,7 @@ final class AppModel {
     let mode: Mode
     let container: ModelContainer
     let context: ModelContext
+    let controlPreferences: GrinderControlPreferenceStore
     let transport: any GATTTransport
     private let diagnostics = DiagnosticLog()
     private(set) var coordinator: GrindSessionCoordinator
@@ -62,6 +63,10 @@ final class AppModel {
     func exportDiagnostics() async -> String { await diagnostics.export() }
     private(set) var editState: GrindProfileEditState
     var grinderName: String { nameBox.value }
+    var isAppControlDisabled: Bool {
+        get { controlPreferences.isAppControlDisabled }
+        set { controlPreferences.isAppControlDisabled = newValue }
+    }
     private let nameBox: GrinderNameBox
 
     // 真实模式：扫描与连接
@@ -77,9 +82,13 @@ final class AppModel {
     private let deviceConnector: ((UUID) async throws -> Void)?
     private let transportFactory: ((UUID) -> any GATTTransport)?
     private let reconnectDelay: (Int) -> Duration
+    private let reconnectWindow: Duration
+    private let connectionTimeout: Duration
+    private(set) var automaticReconnectTimedOut = false
     private var connections: [UUID: GrindSessionCoordinator] = [:]
     private var transports: [UUID: any GATTTransport] = [:]
     private var reconnectTasks: [UUID: Task<Void, Never>] = [:]
+    private var reconnectDeadlineTasks: [UUID: Task<Void, Never>] = [:]
     private var reconnectAttempts: [UUID: Int] = [:]
     private var intentionalDisconnects: Set<UUID> = []
     private var isInForeground = true
@@ -114,7 +123,7 @@ final class AppModel {
                             referenceDose: config.referenceDose
                         )
                     },
-                    diagnostics: diagnostics
+                    controlPreferences: controlPreferences, diagnostics: diagnostics
                 )
                 transports[grinderID] = sessionTransport
             }
@@ -195,14 +204,35 @@ final class AppModel {
         }
     }
 
-    private func scheduleReconnect(for id: UUID) {
-        guard isInForeground, connections[id]?.isConnected != true else { return }
+    private func startReconnectDeadlineIfNeeded(for id: UUID) {
+        guard reconnectDeadlineTasks[id] == nil else { return }
+        reconnectDeadlineTasks[id] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: self?.reconnectWindow ?? .seconds(30))
+            guard let self, !Task.isCancelled,
+                  self.isInForeground, self.connections[id]?.isConnected != true else { return }
+            self.automaticReconnectTimedOut = true
+            for task in self.reconnectTasks.values { task.cancel() }
+            self.reconnectTasks.removeAll()
+            for (deviceID, transport) in self.transports where self.connections[deviceID]?.isConnected != true {
+                if let real = transport as? CoreBluetoothTransport {
+                    real.disconnect()
+                } else if let fake = transport as? FakeTransport {
+                    Task { await fake.reset() }
+                }
+            }
+        }
+    }
+
+    private func scheduleReconnect(for id: UUID, immediate: Bool = false) {
+        guard isInForeground, !automaticReconnectTimedOut,
+              !intentionalDisconnects.contains(id), connections[id]?.isConnected != true else { return }
+        startReconnectDeadlineIfNeeded(for: id)
         reconnectTasks[id]?.cancel()
         let attempt = reconnectAttempts[id] ?? 0
-        reconnectAttempts[id] = attempt + 1
+        reconnectAttempts[id] = immediate ? 0 : attempt + 1
         reconnectTasks[id] = Task { @MainActor [weak self] in
             guard let self else { return }
-            try? await Task.sleep(for: self.reconnectDelay(attempt))
+            try? await Task.sleep(for: immediate ? .zero : self.reconnectDelay(attempt))
             guard !Task.isCancelled else { return }
             do {
                 try await self.connectGrinder(id: id)
@@ -215,13 +245,48 @@ final class AppModel {
     func setForeground(_ active: Bool) {
         isInForeground = active
         if active {
-            for (id, session) in connections where !session.isConnected {
-                scheduleReconnect(for: id)
+            automaticReconnectTimedOut = false
+            for task in reconnectDeadlineTasks.values { task.cancel() }
+            reconnectDeadlineTasks.removeAll()
+            var ids = connections.compactMap { id, session in session.isConnected ? nil : id }
+            if mode == .real || CommandLine.arguments.contains("-ui-testing-reconnect") {
+                let pairedIDs = ((try? context.fetch(FetchDescriptor<Grinder>())) ?? []).map(\.id)
+                ids.append(contentsOf: pairedIDs.filter { connections[$0]?.isConnected != true })
             }
+            for id in Set(ids) { scheduleReconnect(for: id, immediate: true) }
         } else {
             stopScan()
             for task in reconnectTasks.values { task.cancel() }
             reconnectTasks.removeAll()
+            for task in reconnectDeadlineTasks.values { task.cancel() }
+            reconnectDeadlineTasks.removeAll()
+        }
+    }
+
+    private func withConnectionTimeout(
+        _ timeout: Duration,
+        transport: any GATTTransport,
+        operation: @escaping @MainActor () async throws -> Void
+    ) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                try await Task.sleep(for: timeout)
+                try Task.checkCancellation()
+                throw TransportError.timeout
+            }
+            do {
+                try await group.next()
+                group.cancelAll()
+            } catch {
+                group.cancelAll()
+                if let real = transport as? CoreBluetoothTransport {
+                    real.disconnect()
+                } else if let fake = transport as? FakeTransport {
+                    await fake.reset()
+                }
+                throw error
+            }
         }
     }
 
@@ -234,9 +299,13 @@ final class AppModel {
         let fallbackTransport: any GATTTransport = mode == .demo ? FakeTransport() : CoreBluetoothTransport()
         let sessionTransport = transportFactory?(id) ?? fallbackTransport
         if let deviceConnector {
-            try await deviceConnector(id)
+            try await withConnectionTimeout(connectionTimeout, transport: sessionTransport) {
+                try await deviceConnector(id)
+            }
         } else if let real = sessionTransport as? CoreBluetoothTransport {
-            try await real.connect(to: id)
+            try await withConnectionTimeout(connectionTimeout, transport: sessionTransport) {
+                try await real.connect(to: id)
+            }
         } else {
             throw TransportError.notConnected
         }
@@ -252,9 +321,11 @@ final class AppModel {
                     referenceDose: config.referenceDose
                 )
             },
-            diagnostics: diagnostics
+            controlPreferences: controlPreferences, diagnostics: diagnostics
         )
-        try await session.connect()
+        try await withConnectionTimeout(connectionTimeout, transport: sessionTransport) {
+            try await session.connect()
+        }
         let grinders = (try? context.fetch(FetchDescriptor<Grinder>())) ?? []
         let storedName = grinders.first(where: { $0.id == id })?.name ?? ""
         session.deviceName = storedName
@@ -263,6 +334,8 @@ final class AppModel {
         transports[id] = sessionTransport
         observeDisconnects(session, id: id)
         reconnectAttempts[id] = 0
+        reconnectDeadlineTasks[id]?.cancel()
+        reconnectDeadlineTasks[id] = nil
         reconnectTasks[id] = nil
         let isDefault = grinders.min(by: { $0.createdAt < $1.createdAt })?.id == id
         if coordinator === previous || profile?.grinderId == id || (profile?.grinderId == nil && isDefault) {
@@ -274,6 +347,8 @@ final class AppModel {
     func disconnectGrinder(id: UUID) {
         reconnectTasks[id]?.cancel()
         reconnectTasks[id] = nil
+        reconnectDeadlineTasks[id]?.cancel()
+        reconnectDeadlineTasks[id] = nil
         intentionalDisconnects.insert(id)
         if let real = transports[id] as? CoreBluetoothTransport {
             real.disconnect()
@@ -286,6 +361,8 @@ final class AppModel {
         let id = grinder.id
         reconnectTasks[id]?.cancel()
         reconnectTasks[id] = nil
+        reconnectDeadlineTasks[id]?.cancel()
+        reconnectDeadlineTasks[id] = nil
         reconnectAttempts[id] = nil
         let sessionTransport = transports[id]
         connections[id] = nil
@@ -336,17 +413,32 @@ final class AppModel {
         container: ModelContainer? = nil,
         deviceConnector: ((UUID) async throws -> Void)? = nil,
         transportFactory: ((UUID) -> any GATTTransport)? = nil,
-        reconnectDelay: @escaping (Int) -> Duration = { .seconds(ReconnectBackoff.delay(forAttempt: $0)) }
+        reconnectDelay: @escaping (Int) -> Duration = { .seconds(ReconnectBackoff.delay(forAttempt: $0)) },
+        reconnectWindow: Duration = .seconds(30),
+        connectionTimeout: Duration = .seconds(10),
+        controlPreferences: GrinderControlPreferenceStore? = nil
     ) {
         self.mode = mode
+        let preferences = controlPreferences ?? GrinderControlPreferenceStore.makeDefault()
+        self.controlPreferences = preferences
         self.transportFactory = transportFactory
-        self.reconnectDelay = reconnectDelay
+        let isReconnectUITest = CommandLine.arguments.contains("-ui-testing-reconnect")
+        self.reconnectDelay = isReconnectUITest ? { _ in .milliseconds(100) } : reconnectDelay
+        self.reconnectWindow = isReconnectUITest ? .milliseconds(60) : reconnectWindow
+        self.connectionTimeout = isReconnectUITest ? .milliseconds(20) : connectionTimeout
         if let deviceConnector {
             self.deviceConnector = deviceConnector
         } else if mode == .demo && (CommandLine.arguments.contains("-ui-testing-onboarding")
             || CommandLine.arguments.contains("-ui-testing-multiple-grinders")) {
             // 仅供 XCUITest：真实配对/设置页面 + 独立 fake transport，不影响普通演示模式。
-            self.deviceConnector = { _ in }
+            var failedIDs: Set<UUID> = []
+            self.deviceConnector = { id in
+                if CommandLine.arguments.contains("-ui-testing-reconnect-fail-once"),
+                   !failedIDs.contains(id) {
+                    failedIDs.insert(id)
+                    throw TransportError.disconnected
+                }
+            }
         } else {
             self.deviceConnector = nil
         }
@@ -414,7 +506,7 @@ final class AppModel {
                     referenceDose: session.referenceDose
                 )
             },
-            diagnostics: diagnostics
+            controlPreferences: preferences, diagnostics: diagnostics
         )
         observeQuickCapture(coordinator)
         if mode == .demo,
@@ -570,7 +662,7 @@ final class AppModel {
                             referenceDose: config.referenceDose
                         )
                     },
-                    diagnostics: diagnostics
+                    controlPreferences: controlPreferences, diagnostics: diagnostics
                 )
             }
             try await session.connect()

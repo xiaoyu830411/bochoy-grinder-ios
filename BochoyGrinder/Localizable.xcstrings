@@ -2641,6 +2641,18 @@
         }
       }
     },
+    "ready.physicalGrinding": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Grinding" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "磨豆中" } }
+      }
+    },
+    "ready.physicalPrompt": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Please press Start on the grinder." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "请在磨豆机上点击启动" } }
+      }
+    },
     "ready.physical": {
       "localizations": {
         "en": {
@@ -3585,6 +3597,24 @@
             "value": "分享诊断日志"
           }
         }
+      }
+    },
+    "settings.control": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Grinder Control" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "磨豆机控制" } }
+      }
+    },
+    "settings.appControlDisabled": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Disable App Start & Stop" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "禁止 App 启停磨豆机" } }
+      }
+    },
+    "settings.appControlDisabled.hint": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "When enabled, use the grinder buttons to start and stop. The app only syncs parameters and shows device status." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "开启后，请使用磨豆机按键启停。App 仅同步参数并显示设备状态。" } }
       }
     },
     "settings.default": {

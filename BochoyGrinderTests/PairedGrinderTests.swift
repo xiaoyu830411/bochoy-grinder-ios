@@ -184,7 +184,7 @@ final class PairedGrinderTests: XCTestCase {
         XCTAssertTrue(model.coordinator === model.coordinator(for: firstID))
     }
 
-    func test_physicalSessionOnNonselectedGrinder_usesThatDevicesName() async throws {
+    func test_physicalSessionOnNonselectedGrinder_doesNotCreateRecord() async throws {
         var fakes: [UUID: FakeTransport] = [:]
         model = AppModel(
             mode: .demo, container: model.container, deviceConnector: { _ in },
@@ -208,10 +208,7 @@ final class PairedGrinderTests: XCTestCase {
         await fakes[firstID]?.simulateNotification(characteristic: .systemState, value: 0)
         try await Task.sleep(for: .milliseconds(150))
 
-        let record = try XCTUnwrap(model.context.fetch(FetchDescriptor<GrindRecord>()).first)
-        XCTAssertEqual(record.grinderName, "吧台磨")
-        XCTAssertEqual(record.origin, .physicalSession)
-        XCTAssertNil(record.configId)
+        XCTAssertTrue(try model.context.fetch(FetchDescriptor<GrindRecord>()).isEmpty)
     }
 
     func test_unexpectedDisconnect_automaticallyReconnectsAndRereadsIdleState() async throws {
@@ -373,6 +370,46 @@ final class PairedGrinderTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertEqual(fakes.count, 2)
         XCTAssertTrue(model.isConnected(to: id))
+    }
+
+    func test_coldLaunchWithPairedGrinder_automaticallyConnectsWithoutManualTap() async throws {
+        var fakes: [FakeTransport] = []
+        model = AppModel(
+            mode: .real, container: model.container, deviceConnector: { _ in },
+            transportFactory: { _ in
+                let fake = FakeTransport()
+                fakes.append(fake)
+                return fake
+            },
+            reconnectDelay: { _ in .milliseconds(10) }
+        )
+        let id = UUID()
+        model.registerPairedGrinder(id: id, name: "吧台磨")
+
+        model.setForeground(true)
+        try await Task.sleep(for: .milliseconds(250))
+
+        XCTAssertTrue(model.isConnected(to: id))
+        XCTAssertEqual(fakes.count, 1)
+    }
+
+    func test_hungColdLaunchConnection_timesOutAndRequestsManualPrompt() async throws {
+        model = AppModel(
+            mode: .real, container: model.container,
+            deviceConnector: { _ in try await Task.sleep(for: .seconds(1)) },
+            transportFactory: { _ in FakeTransport() },
+            reconnectDelay: { _ in .milliseconds(10) },
+            reconnectWindow: .milliseconds(80),
+            connectionTimeout: .milliseconds(20)
+        )
+        let id = UUID()
+        model.registerPairedGrinder(id: id, name: "吧台磨")
+
+        model.setForeground(true)
+        try await Task.sleep(for: .milliseconds(180))
+
+        XCTAssertTrue(model.automaticReconnectTimedOut)
+        XCTAssertFalse(model.isConnecting(to: id))
     }
 
     func test_connectGrinder_exposesConnectingStateUntilInitializationFinishes() async throws {
