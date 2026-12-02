@@ -32,6 +32,20 @@ final class DiagnosticLogTests: XCTestCase {
         XCTAssertEqual(text, "1970-01-01T00:00:00Z [ERROR] ble: write failed 0x2103\n")
     }
 
+    func test_syncCallbackEntries_areImmediatelyExportedInCallOrder() async {
+        let log = DiagnosticLog()
+        log.logSync(.info, category: "BLE", message: "connect started", at: t0)
+        log.logSync(.debug, category: "BLE", message: "services discovered", at: t0)
+
+        let text = await log.export()
+
+        XCTAssertEqual(
+            text,
+            "1970-01-01T00:00:00Z [INFO] BLE: connect started\n"
+                + "1970-01-01T00:00:00Z [DEBUG] BLE: services discovered\n"
+        )
+    }
+
     func test_export_emptyLog_isEmptyString() async {
         let log = DiagnosticLog()
         let text = await log.export()

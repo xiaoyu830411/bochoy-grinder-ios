@@ -76,8 +76,14 @@ final class GrindSessionCoordinator {
         controlPreferences: GrinderControlPreferenceStore? = nil,
         diagnostics: DiagnosticLog? = nil
     ) {
-        self.controller = GrinderController(transport: transport)
-        self.tracker = SessionTracker(transport: transport, diagnostics: diagnostics)
+        let sessionTransport: any GATTTransport
+        if let diagnostics {
+            sessionTransport = LoggingGATTTransport(transport: transport, diagnostics: diagnostics)
+        } else {
+            sessionTransport = transport
+        }
+        self.controller = GrinderController(transport: sessionTransport)
+        self.tracker = SessionTracker(transport: sessionTransport, diagnostics: diagnostics)
         self.diagnostics = diagnostics
         self.modelContext = modelContext
         self.contextProvider = contextProvider

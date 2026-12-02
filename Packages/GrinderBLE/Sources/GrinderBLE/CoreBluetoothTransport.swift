@@ -27,6 +27,7 @@ public final class CoreBluetoothTransport: NSObject, GATTTransport, @unchecked S
     private let lock = NSLock()
     private let broadcaster = Broadcaster<GATTNotification>()
     private let router: GATTRequestRouter
+    private let diagnostics: CoreBluetoothDiagnostics
 
     private var centralState: CBManagerState = .unknown
     private var stateWaiters: [CheckedContinuation<Void, any Error>] = []
@@ -39,7 +40,8 @@ public final class CoreBluetoothTransport: NSObject, GATTTransport, @unchecked S
     private var servicesContinuation: CheckedContinuation<Void, any Error>?
     private var characteristicsContinuation: CheckedContinuation<Void, any Error>?
 
-    public override init() {
+    public init(diagnostics: DiagnosticLog? = nil) {
+        self.diagnostics = CoreBluetoothDiagnostics(log: diagnostics)
         router = GATTRequestRouter { [broadcaster] characteristic, data in
             broadcaster.yield(GATTNotification(characteristic: characteristic, data: data))
         }
@@ -94,7 +96,12 @@ public final class CoreBluetoothTransport: NSObject, GATTTransport, @unchecked S
     // MARK: - 扫描（§2：广播不含服务 UUID，必须全量扫描 + 名称前缀过滤）
 
     public func scanDevices() async throws -> AsyncStream<DiscoveredGrinder> {
-        try await ensurePoweredOn()
+        do {
+            try await ensurePoweredOn()
+        } catch {
+            diagnostics.record(.scanFailed(error: error))
+            throw error
+        }
         let stream = AsyncStream<DiscoveredGrinder> { continuation in
             lock.withLock {
                 scanContinuation?.finish()
@@ -105,11 +112,13 @@ public final class CoreBluetoothTransport: NSObject, GATTTransport, @unchecked S
                 self?.stopScan()
             }
         }
+        diagnostics.record(.scanStarted)
         central.scanForPeripherals(withServices: nil, options: nil)
         return stream
     }
 
     public func stopScan() {
+        diagnostics.record(.scanStopped)
         central.stopScan()
         lock.withLock {
             scanContinuation?.finish()
@@ -120,9 +129,16 @@ public final class CoreBluetoothTransport: NSObject, GATTTransport, @unchecked S
     // MARK: - 连接与服务校验
 
     public func connect(to deviceID: UUID) async throws {
+        diagnostics.record(.connectStarted(id: deviceID))
         stopScan()
-        try await ensurePoweredOn()
+        do {
+            try await ensurePoweredOn()
+        } catch {
+            diagnostics.record(.connectFailed(id: deviceID, error: error))
+            throw error
+        }
         guard let peripheral = central.retrievePeripherals(withIdentifiers: [deviceID]).first else {
+            diagnostics.record(.connectFailed(id: deviceID, error: TransportError.deviceNotFound))
             throw TransportError.deviceNotFound
         }
         lock.withLock { self.peripheral = peripheral }
@@ -134,6 +150,7 @@ public final class CoreBluetoothTransport: NSObject, GATTTransport, @unchecked S
         }
 
         // §2 连接后校验：必须发现 CRYSTAL 主服务，否则初始化失败并断开。
+        diagnostics.record(.servicesStarted(id: deviceID))
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             lock.withLock { servicesContinuation = continuation }
             peripheral.discoverServices([CrystalGATT.serviceCBUUID])
@@ -141,21 +158,37 @@ public final class CoreBluetoothTransport: NSObject, GATTTransport, @unchecked S
         let discoveredServices = peripheral.services?.map(\.uuid.uuidString) ?? []
         guard CrystalDiscovery.hasCrystalService(serviceUUIDs: discoveredServices),
               let service = peripheral.services?.first(where: { $0.uuid == CrystalGATT.serviceCBUUID }) else {
+            diagnostics.record(.validationFailed(
+                id: deviceID,
+                reason: "missing service=\(CrystalGATT.serviceUUID) discovered=\(discoveredServices.joined(separator: ","))"
+            ))
+            diagnostics.record(.disconnectRequested(id: deviceID))
             central.cancelPeripheralConnection(peripheral)
             throw TransportError.missingCrystalService
         }
 
+        diagnostics.record(.characteristicsStarted(id: deviceID))
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             lock.withLock { characteristicsContinuation = continuation }
             peripheral.discoverCharacteristics(
                 CrystalGATT.Characteristic.allCases.map(\.cbUUID), for: service
             )
         }
+        let discoveredCharacteristics = service.characteristics?.map(\.uuid.uuidString) ?? []
+        if let missing = CrystalDiscovery.missingRequiredCharacteristics(in: discoveredCharacteristics).first {
+            diagnostics.record(.validationFailed(
+                id: deviceID, reason: "missing required characteristic=\(missing.uuid)"
+            ))
+            diagnostics.record(.disconnectRequested(id: deviceID))
+            central.cancelPeripheralConnection(peripheral)
+            throw TransportError.missingCharacteristic(missing.uuid)
+        }
+
         var map: [CrystalGATT.Characteristic: CBCharacteristic] = [:]
         for characteristic in CrystalGATT.Characteristic.allCases {
             guard let cb = service.characteristics?.first(where: { $0.uuid == characteristic.cbUUID }) else {
-                central.cancelPeripheralConnection(peripheral)
-                throw TransportError.missingCharacteristic(characteristic.uuid)
+                diagnostics.record(.optionalCharacteristicMissing(id: deviceID, characteristic: characteristic))
+                continue
             }
             map[characteristic] = cb
         }
@@ -164,6 +197,7 @@ public final class CoreBluetoothTransport: NSObject, GATTTransport, @unchecked S
 
     public func disconnect() {
         let peripheral = lock.withLock { self.peripheral }
+        diagnostics.record(.disconnectRequested(id: peripheral?.identifier))
         if let peripheral { central.cancelPeripheralConnection(peripheral) }
         handleDisconnect()
     }
@@ -189,6 +223,7 @@ public final class CoreBluetoothTransport: NSObject, GATTTransport, @unchecked S
 extension CoreBluetoothTransport: CBCentralManagerDelegate {
 
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        diagnostics.record(.bluetoothState(central.state))
         lock.lock()
         centralState = central.state
         let waiters = stateWaiters
@@ -196,6 +231,7 @@ extension CoreBluetoothTransport: CBCentralManagerDelegate {
             stateWaiters.removeAll()
         }
         let poweredOffWhileConnected = central.state == .poweredOff && peripheral != nil
+        let disconnectedID = poweredOffWhileConnected ? peripheral?.identifier : nil
         lock.unlock()
 
         switch central.state {
@@ -206,7 +242,12 @@ extension CoreBluetoothTransport: CBCentralManagerDelegate {
         default:
             break
         }
-        if poweredOffWhileConnected { handleDisconnect() }
+        if poweredOffWhileConnected {
+            if let disconnectedID {
+                diagnostics.record(.disconnected(id: disconnectedID, error: TransportError.bluetoothUnavailable))
+            }
+            handleDisconnect()
+        }
     }
 
     public func centralManager(
@@ -225,10 +266,12 @@ extension CoreBluetoothTransport: CBCentralManagerDelegate {
         }
         seenDeviceIDs.insert(peripheral.identifier)
         lock.unlock()
+        diagnostics.record(.discovered(id: peripheral.identifier, name: name ?? "", rssi: RSSI.intValue))
         continuation.yield(DiscoveredGrinder(id: peripheral.identifier, name: name ?? "", rssi: RSSI.intValue))
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        diagnostics.record(.connectSucceeded(id: peripheral.identifier))
         lock.lock()
         let continuation = connectContinuation
         connectContinuation = nil
@@ -241,6 +284,7 @@ extension CoreBluetoothTransport: CBCentralManagerDelegate {
         didFailToConnect peripheral: CBPeripheral,
         error: (any Error)?
     ) {
+        diagnostics.record(.connectFailed(id: peripheral.identifier, error: error))
         lock.lock()
         let continuation = connectContinuation
         connectContinuation = nil
@@ -253,6 +297,7 @@ extension CoreBluetoothTransport: CBCentralManagerDelegate {
         didDisconnectPeripheral peripheral: CBPeripheral,
         error: (any Error)?
     ) {
+        diagnostics.record(.disconnected(id: peripheral.identifier, error: error))
         handleDisconnect()
     }
 
@@ -283,6 +328,11 @@ extension CoreBluetoothTransport: CBCentralManagerDelegate {
 extension CoreBluetoothTransport: CBPeripheralDelegate {
 
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: (any Error)?) {
+        diagnostics.record(.servicesFinished(
+            id: peripheral.identifier,
+            services: peripheral.services?.map(\.uuid.uuidString) ?? [],
+            error: error
+        ))
         lock.lock()
         let continuation = servicesContinuation
         servicesContinuation = nil
@@ -295,6 +345,11 @@ extension CoreBluetoothTransport: CBPeripheralDelegate {
         didDiscoverCharacteristicsFor service: CBService,
         error: (any Error)?
     ) {
+        diagnostics.record(.characteristicsFinished(
+            id: peripheral.identifier,
+            characteristics: service.characteristics?.map(\.uuid.uuidString) ?? [],
+            error: error
+        ))
         lock.lock()
         let continuation = characteristicsContinuation
         characteristicsContinuation = nil
@@ -308,6 +363,9 @@ extension CoreBluetoothTransport: CBPeripheralDelegate {
         error: (any Error)?
     ) {
         guard let key = CrystalGATT.Characteristic(uuidString: characteristic.uuid.uuidString) else { return }
+        diagnostics.record(.gattCallback(
+            operation: "write", characteristic: key, data: characteristic.value, error: error
+        ))
         router.handleWrite(key, error: error)
     }
 
@@ -317,6 +375,9 @@ extension CoreBluetoothTransport: CBPeripheralDelegate {
         error: (any Error)?
     ) {
         guard let key = CrystalGATT.Characteristic(uuidString: characteristic.uuid.uuidString) else { return }
+        diagnostics.record(.gattCallback(
+            operation: "valueUpdate", characteristic: key, data: characteristic.value, error: error
+        ))
         router.handleValue(key, data: characteristic.value, error: error)
     }
 
@@ -326,6 +387,9 @@ extension CoreBluetoothTransport: CBPeripheralDelegate {
         error: (any Error)?
     ) {
         guard let key = CrystalGATT.Characteristic(uuidString: characteristic.uuid.uuidString) else { return }
+        diagnostics.record(.gattCallback(
+            operation: "notifyState", characteristic: key, data: characteristic.value, error: error
+        ))
         router.handleNotifyState(key, error: error)
     }
 }

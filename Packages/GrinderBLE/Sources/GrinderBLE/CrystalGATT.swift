@@ -38,10 +38,13 @@ public enum CrystalGATT {
         }
     }
 
+    /// 连接只强制要求状态特征；其余特征缺失时对应功能降级。
+    public static let requiredCharacteristics: [Characteristic] = [.systemState]
+
     /// §3.1：必需订阅失败会使连接初始化失败。
-    public static let requiredSubscriptions: [Characteristic] = [.systemState, .servoAngle, .motorRPM]
+    public static let requiredSubscriptions: [Characteristic] = [.systemState]
     /// §3.1：可选订阅失败只记录日志，连接继续。
-    public static let optionalSubscriptions: [Characteristic] = [.targetAngle, .feedRPM]
+    public static let optionalSubscriptions: [Characteristic] = [.servoAngle, .motorRPM, .targetAngle, .feedRPM]
 
     /// §5.1 BOOT_SIGN 命令。保留值（0、6–10）无法构造。
     public enum BootCommand: UInt16, Sendable, CaseIterable {

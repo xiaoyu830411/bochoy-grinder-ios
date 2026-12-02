@@ -37,6 +37,30 @@ final class CrystalDiscoveryTests: XCTestCase {
         ]))
     }
 
+    func test_characteristicValidation_requiresOnlySystemState() {
+        XCTAssertEqual(CrystalGATT.requiredCharacteristics, [.systemState])
+    }
+
+    func test_missingSystemState_failsCharacteristicValidation() {
+        let discovered = CrystalGATT.Characteristic.allCases
+            .filter { $0 != .systemState }
+            .map(\.uuid)
+
+        XCTAssertEqual(
+            CrystalDiscovery.missingRequiredCharacteristics(in: discovered),
+            [.systemState]
+        )
+    }
+
+    func test_onlyOptionalCharacteristicsMissing_passesCharacteristicValidation() {
+        XCTAssertEqual(
+            CrystalDiscovery.missingRequiredCharacteristics(
+                in: [CrystalGATT.Characteristic.systemState.uuid]
+            ),
+            []
+        )
+    }
+
     func test_cbuuidMapping_roundtrip() {
         XCTAssertEqual(CrystalGATT.serviceCBUUID.uuidString.lowercased(), CrystalGATT.serviceUUID)
         for characteristic in CrystalGATT.Characteristic.allCases {

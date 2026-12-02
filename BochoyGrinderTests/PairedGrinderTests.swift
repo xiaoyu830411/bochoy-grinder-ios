@@ -94,6 +94,15 @@ final class PairedGrinderTests: XCTestCase {
         XCTAssertTrue(try model.context.fetch(FetchDescriptor<Grinder>()).isEmpty)
     }
 
+    func test_realTransport_stopScan_writesSharedDiagnostics() async {
+        model = AppModel(mode: .real, container: model.container)
+
+        model.stopScan()
+
+        let exported = await model.exportDiagnostics()
+        XCTAssertTrue(exported.contains("[INFO] SCAN: stopped"), "真实 transport 必须使用 AppModel 的同一份日志")
+    }
+
     func test_exportDiagnostics_includesEventsFromEveryConnectedGrinder() async throws {
         var fakes: [UUID: FakeTransport] = [:]
         model = AppModel(
@@ -122,6 +131,30 @@ final class PairedGrinderTests: XCTestCase {
         let exported = await model.exportDiagnostics()
 
         XCTAssertTrue(exported.contains("吧台磨") && exported.contains("手冲磨"))
+    }
+
+    func test_failedOnboarding_logsOverallErrorWithoutChangingUIError() async {
+        let fake = FakeTransport()
+        await fake.setReadFailures([.systemState])
+        model = AppModel(
+            mode: .demo, container: model.container,
+            deviceConnector: { _ in }, transportFactory: { _ in fake }
+        )
+        let id = UUID()
+
+        do {
+            try await model.pairOnboarding(
+                DiscoveredGrinder(id: id, name: "CRYSTAL-E310", rssi: -42), name: "厨房磨豆机"
+            )
+            XCTFail("初始化失败必须原样抛出")
+        } catch {}
+
+        XCTAssertEqual(model.connectionError, "error.connect")
+        let exported = await model.exportDiagnostics()
+        XCTAssertTrue(exported.contains("[ERROR] CONNECTION: pairingFailed id=\(id.uuidString)"))
+        XCTAssertTrue(exported.contains("readFailed"))
+        XCTAssertTrue(exported.contains("domain="))
+        XCTAssertTrue(exported.contains("code="))
     }
 
     func test_successfulOnboardingPair_registersUserEnteredName() async throws {
@@ -289,6 +322,22 @@ final class PairedGrinderTests: XCTestCase {
         ])
     }
 
+    func test_manualDisconnect_writesDiagnostic() async throws {
+        model = AppModel(
+            mode: .demo, container: model.container, deviceConnector: { _ in },
+            transportFactory: { _ in FakeTransport() }
+        )
+        let id = UUID()
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: id, name: "CRYSTAL-A12", rssi: -42), name: "吧台磨"
+        )
+
+        model.disconnectGrinder(id: id)
+
+        let exported = await model.exportDiagnostics()
+        XCTAssertTrue(exported.contains("CONNECTION: manualDisconnect id=\(id.uuidString)"))
+    }
+
     func test_manualDisconnect_doesNotAutomaticallyReconnect() async throws {
         var fakes: [FakeTransport] = []
         model = AppModel(
@@ -310,6 +359,39 @@ final class PairedGrinderTests: XCTestCase {
 
         XCTAssertFalse(model.isConnected(to: id))
         XCTAssertEqual(fakes.count, 1)
+    }
+
+    func test_reconnectLifecycle_logsAttemptsFailuresAndSuccess() async throws {
+        var fakes: [FakeTransport] = []
+        var connectionCalls = 0
+        model = AppModel(
+            mode: .demo, container: model.container,
+            deviceConnector: { _ in
+                connectionCalls += 1
+                if connectionCalls == 2 { throw TransportError.disconnected }
+            },
+            transportFactory: { _ in
+                let fake = FakeTransport()
+                fakes.append(fake)
+                return fake
+            },
+            reconnectDelay: { _ in .milliseconds(10) }
+        )
+        let id = UUID()
+        try await model.pairOnboarding(
+            DiscoveredGrinder(id: id, name: "CRYSTAL-A12", rssi: -42), name: "吧台磨"
+        )
+
+        await fakes[0].reset()
+        try await Task.sleep(for: .milliseconds(500))
+
+        let exported = await model.exportDiagnostics()
+        XCTAssertTrue(exported.contains("[INFO] RECONNECT: scheduled id=\(id.uuidString) attempt=0"))
+        XCTAssertTrue(exported.contains("[INFO] RECONNECT: started id=\(id.uuidString) attempt=0"))
+        XCTAssertTrue(exported.contains("[ERROR] RECONNECT: failed id=\(id.uuidString)"))
+        XCTAssertTrue(exported.contains("disconnected domain="))
+        XCTAssertTrue(exported.contains("code="))
+        XCTAssertTrue(exported.contains("[INFO] RECONNECT: succeeded id=\(id.uuidString)"))
     }
 
     func test_reconnectFailure_retriesWithNextBackoffAttempt() async throws {
@@ -410,6 +492,66 @@ final class PairedGrinderTests: XCTestCase {
 
         XCTAssertTrue(model.automaticReconnectTimedOut)
         XCTAssertFalse(model.isConnecting(to: id))
+    }
+
+    func test_reconnectWindowTimeout_logsManualPrompt() async {
+        model = AppModel(
+            mode: .real, container: model.container,
+            deviceConnector: { _ in try await Task.sleep(for: .seconds(1)) },
+            transportFactory: { _ in FakeTransport() },
+            reconnectDelay: { _ in .milliseconds(10) },
+            reconnectWindow: .milliseconds(80),
+            connectionTimeout: .milliseconds(20)
+        )
+        let id = UUID()
+        model.registerPairedGrinder(id: id, name: "吧台磨")
+
+        model.setForeground(true)
+        try? await Task.sleep(for: .milliseconds(180))
+
+        let exported = await model.exportDiagnostics()
+        XCTAssertTrue(exported.contains("[ERROR] RECONNECT: windowTimedOut id=\(id.uuidString) manualPrompt=true"))
+    }
+
+    func test_connectionTimeout_logsDeviceAndUnderlyingError() async {
+        model = AppModel(
+            mode: .real, container: model.container,
+            deviceConnector: { _ in try await Task.sleep(for: .seconds(1)) },
+            transportFactory: { _ in FakeTransport() },
+            reconnectDelay: { _ in .milliseconds(10) },
+            reconnectWindow: .milliseconds(80),
+            connectionTimeout: .milliseconds(20)
+        )
+        let id = UUID()
+        model.registerPairedGrinder(id: id, name: "吧台磨")
+
+        model.setForeground(true)
+        try? await Task.sleep(for: .milliseconds(180))
+
+        let exported = await model.exportDiagnostics()
+        XCTAssertTrue(exported.contains("[ERROR] CONNECTION: connectionTimeout id=\(id.uuidString)"))
+        XCTAssertTrue(exported.contains("domain="))
+        XCTAssertTrue(exported.contains("code="))
+    }
+
+    func test_manualConnectionFailure_logsUnderlyingError() async {
+        model = AppModel(
+            mode: .real, container: model.container,
+            deviceConnector: { _ in throw TransportError.disconnected },
+            transportFactory: { _ in FakeTransport() }
+        )
+        let id = UUID()
+        model.registerPairedGrinder(id: id, name: "吧台磨")
+
+        do {
+            try await model.connectGrinder(id: id)
+            XCTFail("连接失败必须原样抛出")
+        } catch {}
+
+        let exported = await model.exportDiagnostics()
+        XCTAssertTrue(exported.contains("[ERROR] CONNECTION: connectionFailed id=\(id.uuidString)"))
+        XCTAssertTrue(exported.contains("disconnected domain="))
+        XCTAssertTrue(exported.contains("code="))
     }
 
     func test_connectGrinder_exposesConnectingStateUntilInitializationFinishes() async throws {

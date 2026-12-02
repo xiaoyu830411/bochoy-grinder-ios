@@ -212,9 +212,28 @@ final class SessionTrackerTests: XCTestCase {
         try await settle()
 
         let entries = await diagnostics.entries()
-        XCTAssertEqual(entries.count, 1)
-        XCTAssertEqual(entries.first?.category, "SYS_STATE")
-        XCTAssertEqual(entries.first?.level, .warning)
+        let warnings = entries.filter { $0.category == "SYS_STATE" }
+        XCTAssertEqual(warnings.count, 1)
+        XCTAssertEqual(warnings.first?.level, .warning)
+    }
+
+    func test_nonSystemStateNotification_logsCharacteristicUUIDAndRawBytes() async throws {
+        let fake = FakeTransport()
+        let diagnostics = DiagnosticLog()
+        let tracker = SessionTracker(transport: fake, diagnostics: diagnostics)
+        await tracker.start()
+
+        await fake.simulateRawNotification(characteristic: .servoAngle, data: Data([0x03, 0x3E]))
+        try await settle()
+
+        let entries = await diagnostics.entries()
+        guard let entry = entries.first(where: { $0.category == "GATT_NOTIFICATION" }) else {
+            return XCTFail("每个设备通知都应记录，实际为 \(entries.map(\.message))")
+        }
+        XCTAssertEqual(entry.level, .debug)
+        XCTAssertTrue(entry.message.contains("characteristic=servoAngle"))
+        XCTAssertTrue(entry.message.contains(CrystalGATT.Characteristic.servoAngle.uuid))
+        XCTAssertTrue(entry.message.contains("bytes=03 3E"))
     }
 
     func test_unknownStateValue_doesNotEndSession() async throws {

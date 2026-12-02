@@ -14,6 +14,10 @@ public enum CrystalDiscovery {
     public static func hasCrystalService(serviceUUIDs: [String]) -> Bool {
         serviceUUIDs.contains { $0.lowercased() == CrystalGATT.serviceUUID }
     }
+    static func missingRequiredCharacteristics(in discoveredUUIDs: [String]) -> [CrystalGATT.Characteristic] {
+        let discovered = Set(discoveredUUIDs.map { $0.lowercased() })
+        return CrystalGATT.requiredCharacteristics.filter { !discovered.contains($0.uuid) }
+    }
 }
 
 public extension CrystalGATT {

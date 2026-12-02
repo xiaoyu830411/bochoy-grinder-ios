@@ -42,6 +42,21 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         try await settle()
     }
 
+    func test_connectWithDiagnostics_recordsInitializationCallsAndDeviceNotifications() async throws {
+        let diagnostics = DiagnosticLog()
+        let (sut, fake, _) = try makeSUT(diagnostics: diagnostics)
+
+        try await sut.connect()
+        await fake.simulateNotification(characteristic: .servoAngle, value: 830)
+        try await settle()
+
+        let entries = await diagnostics.entries()
+        let categories = entries.map(\.category)
+        XCTAssertTrue(categories.contains("GATT_NOTIFY"), "初始化订阅必须进入诊断日志")
+        XCTAssertTrue(categories.contains("GATT_READ"), "初始化读取必须进入诊断日志")
+        XCTAssertTrue(categories.contains("GATT_NOTIFICATION"), "设备通知必须进入同一份诊断日志")
+    }
+
     func test_enablingAppControlWhileReady_preventsStartWithoutWritingCommand() async throws {
         let suiteName = "GrindSessionCoordinatorTests.Preferences.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

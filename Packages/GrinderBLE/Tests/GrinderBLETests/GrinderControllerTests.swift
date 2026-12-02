@@ -247,6 +247,15 @@ final class GrinderControllerTests: XCTestCase {
         XCTAssertEqual(snapshot.feed, 88)
     }
 
+    func test_initialize_acceptsUnknownTwoByteSystemState() async throws {
+        let (sut, _) = await makeSUT {
+            await $0.setReadValues([.systemState: 2])
+        }
+        try await sut.initialize()
+        let snapshot = await sut.snapshot
+        XCTAssertEqual(snapshot.state, .unknown(2))
+    }
+
     func test_initialize_fails_whenStateReadFails() async {
         let (sut, _) = await makeSUT { await $0.setReadFailures([.systemState]) }
         await XCTAssertThrowsErrorAsync(try await sut.initialize())

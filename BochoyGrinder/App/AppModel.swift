@@ -109,7 +109,7 @@ final class AppModel {
         drink = newDrink
         if let grinderID = newProfile.grinderId {
             if connections[grinderID] == nil {
-                let fallbackTransport: any GATTTransport = mode == .demo ? FakeTransport() : CoreBluetoothTransport()
+                let fallbackTransport: any GATTTransport = mode == .demo ? FakeTransport() : CoreBluetoothTransport(diagnostics: diagnostics)
                 let sessionTransport = transportFactory?(grinderID) ?? fallbackTransport
                 let config = sessionConfig
                 let box = nameBox
@@ -210,6 +210,10 @@ final class AppModel {
             try? await Task.sleep(for: self?.reconnectWindow ?? .seconds(30))
             guard let self, !Task.isCancelled,
                   self.isInForeground, self.connections[id]?.isConnected != true else { return }
+            self.diagnostics.logSync(
+                .error, category: "RECONNECT",
+                message: "windowTimedOut id=\(id.uuidString) manualPrompt=true"
+            )
             self.automaticReconnectTimedOut = true
             for task in self.reconnectTasks.values { task.cancel() }
             self.reconnectTasks.removeAll()
@@ -230,13 +234,29 @@ final class AppModel {
         reconnectTasks[id]?.cancel()
         let attempt = reconnectAttempts[id] ?? 0
         reconnectAttempts[id] = immediate ? 0 : attempt + 1
+        diagnostics.logSync(
+            .info, category: "RECONNECT",
+            message: "scheduled id=\(id.uuidString) attempt=\(attempt) immediate=\(immediate)"
+        )
         reconnectTasks[id] = Task { @MainActor [weak self] in
             guard let self else { return }
             try? await Task.sleep(for: immediate ? .zero : self.reconnectDelay(attempt))
             guard !Task.isCancelled else { return }
+            self.diagnostics.logSync(
+                .info, category: "RECONNECT", message: "started id=\(id.uuidString) attempt=\(attempt)"
+            )
             do {
                 try await self.connectGrinder(id: id)
+                self.diagnostics.logSync(
+                    .info, category: "RECONNECT", message: "succeeded id=\(id.uuidString) attempt=\(attempt)"
+                )
             } catch {
+                let nsError = error as NSError
+                self.diagnostics.logSync(
+                    .error, category: "RECONNECT",
+                    message: "failed id=\(id.uuidString) attempt=\(attempt) error=\(String(describing: error)) "
+                        + "domain=\(nsError.domain) code=\(nsError.code)"
+                )
                 if !Task.isCancelled { self.scheduleReconnect(for: id) }
             }
         }
@@ -265,6 +285,7 @@ final class AppModel {
 
     private func withConnectionTimeout(
         _ timeout: Duration,
+        id: UUID,
         transport: any GATTTransport,
         operation: @escaping @MainActor () async throws -> Void
     ) async throws {
@@ -280,6 +301,13 @@ final class AppModel {
                 group.cancelAll()
             } catch {
                 group.cancelAll()
+                let nsError = error as NSError
+                let action = error as? TransportError == .timeout ? "connectionTimeout" : "connectionFailed"
+                diagnostics.logSync(
+                    .error, category: "CONNECTION",
+                    message: "\(action) id=\(id.uuidString) error=\(String(describing: error)) "
+                        + "domain=\(nsError.domain) code=\(nsError.code)"
+                )
                 if let real = transport as? CoreBluetoothTransport {
                     real.disconnect()
                 } else if let fake = transport as? FakeTransport {
@@ -296,14 +324,14 @@ final class AppModel {
         connectingGrinderIDs.insert(id)
         defer { connectingGrinderIDs.remove(id) }
         let previous = connections[id]
-        let fallbackTransport: any GATTTransport = mode == .demo ? FakeTransport() : CoreBluetoothTransport()
+        let fallbackTransport: any GATTTransport = mode == .demo ? FakeTransport() : CoreBluetoothTransport(diagnostics: diagnostics)
         let sessionTransport = transportFactory?(id) ?? fallbackTransport
         if let deviceConnector {
-            try await withConnectionTimeout(connectionTimeout, transport: sessionTransport) {
+            try await withConnectionTimeout(connectionTimeout, id: id, transport: sessionTransport) {
                 try await deviceConnector(id)
             }
         } else if let real = sessionTransport as? CoreBluetoothTransport {
-            try await withConnectionTimeout(connectionTimeout, transport: sessionTransport) {
+            try await withConnectionTimeout(connectionTimeout, id: id, transport: sessionTransport) {
                 try await real.connect(to: id)
             }
         } else {
@@ -323,7 +351,7 @@ final class AppModel {
             },
             controlPreferences: controlPreferences, diagnostics: diagnostics
         )
-        try await withConnectionTimeout(connectionTimeout, transport: sessionTransport) {
+        try await withConnectionTimeout(connectionTimeout, id: id, transport: sessionTransport) {
             try await session.connect()
         }
         let grinders = (try? context.fetch(FetchDescriptor<Grinder>())) ?? []
@@ -345,6 +373,7 @@ final class AppModel {
     }
 
     func disconnectGrinder(id: UUID) {
+        diagnostics.logSync(.info, category: "CONNECTION", message: "manualDisconnect id=\(id.uuidString)")
         reconnectTasks[id]?.cancel()
         reconnectTasks[id] = nil
         reconnectDeadlineTasks[id]?.cancel()
@@ -459,7 +488,7 @@ final class AppModel {
             realTransport = nil
             box.value = "CRYSTAL-E57C"
         case .real:
-            let real = CoreBluetoothTransport()
+            let real = CoreBluetoothTransport(diagnostics: diagnostics)
             transport = real
             realTransport = real
         }
@@ -638,7 +667,7 @@ final class AppModel {
             }
             let usesPrimaryTransport = connections.isEmpty && transportFactory == nil
             let sessionTransport = transportFactory?(device.id)
-                ?? (usesPrimaryTransport ? transport : CoreBluetoothTransport())
+                ?? (usesPrimaryTransport ? transport : CoreBluetoothTransport(diagnostics: diagnostics))
             if let deviceConnector {
                 try await deviceConnector(device.id)
             } else if let real = sessionTransport as? CoreBluetoothTransport {
@@ -675,6 +704,12 @@ final class AppModel {
             nameBox.value = name
             registerPairedGrinder(id: device.id, name: name)
         } catch {
+            let nsError = error as NSError
+            diagnostics.logSync(
+                .error, category: "CONNECTION",
+                message: "pairingFailed id=\(device.id.uuidString) error=\(String(describing: error)) "
+                    + "domain=\(nsError.domain) code=\(nsError.code)"
+            )
             connectionError = "error.connect"
             throw error
         }

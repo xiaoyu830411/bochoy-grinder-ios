@@ -109,6 +109,11 @@ public actor SessionTracker {
     }
 
     private func handle(_ notification: GATTNotification) async {
+        let characteristic = notification.characteristic
+        diagnostics?.logSync(
+            .debug, category: "GATT_NOTIFICATION",
+            message: "received characteristic=\(characteristic) uuid=\(characteristic.uuid) bytes=\(BLEDiagnostic.hex(notification.data))"
+        )
         guard notification.characteristic == .systemState else { return }
         guard let state = GrinderSystemState(notificationData: notification.data) else {
             await diagnostics?.log(

@@ -21,15 +21,15 @@ final class CrystalGATTTests: XCTestCase {
 
     // MARK: - 订阅要求（§3.1）
 
-    func test_requiredSubscriptions_areSystemStateServoAngleMotorRPM() {
-        XCTAssertEqual(
-            Set(CrystalGATT.requiredSubscriptions),
-            [.systemState, .servoAngle, .motorRPM]
-        )
+    func test_requiredSubscription_isOnlySystemState() {
+        XCTAssertEqual(CrystalGATT.requiredSubscriptions, [.systemState])
     }
 
-    func test_optionalSubscriptions_areTargetAngleFeedRPM() {
-        XCTAssertEqual(Set(CrystalGATT.optionalSubscriptions), [.targetAngle, .feedRPM])
+    func test_optionalSubscriptions_areAttemptedInStableOrder() {
+        XCTAssertEqual(
+            CrystalGATT.optionalSubscriptions,
+            [.servoAngle, .motorRPM, .targetAngle, .feedRPM]
+        )
     }
 
     // MARK: - 数值范围（§3 有效值）
