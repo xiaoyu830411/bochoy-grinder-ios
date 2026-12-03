@@ -75,7 +75,6 @@ struct ConfigParamsView: View {
                             value: Bindable(model.editState).editingParameters.feed,
                             range: 0...150
                         )
-                        LocalCountdownRow(value: Bindable(model.editState).editingCountdownSeconds)
                     }
                     .disabled(model.coordinator.phase == .sending)
 
@@ -121,10 +120,7 @@ struct ConfigParamsView: View {
 
                     VStack(spacing: 10) {
                         Button {
-                            model.coordinator.beginPreparation(
-                                model.editState.parametersToPush,
-                                localCountdownSeconds: model.editState.countdownSecondsToUse
-                            )
+                            model.coordinator.beginPreparation(model.editState.parametersToPush)
                             showReady = true
                         } label: {
                             HStack(spacing: 9) {
@@ -218,65 +214,6 @@ struct ParameterRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-            }
-        }
-        .frame(minHeight: 56)
-        .sensoryFeedback(.impact(weight: .light), trigger: value)
-    }
-}
-
-/// 本机倒计时：仅用于 App 圆环提示，不随 BLE 参数发送。
-struct LocalCountdownRow: View {
-    @Binding var value: Double
-    @FocusState private var isEditing: Bool
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text("params.countdown")
-                    Text("unit.second.short")
-                        .font(.system(size: 11))
-                }
-                .font(.system(size: 14))
-                .foregroundStyle(Theme.muted)
-                Text("params.countdown.local")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Theme.muted)
-            }
-            Spacer()
-            HStack(spacing: 0) {
-                Button { value = LocalCountdown.normalizedDuration(value - 0.5) } label: {
-                    Image(systemName: "minus")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(Theme.accentDark)
-                        .frame(minWidth: 44, minHeight: 48)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("countdown.minus")
-                TextField("", value: $value, format: .number)
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.center)
-                    .frame(width: 82)
-                    .font(.system(size: 32, weight: .semibold))
-                    .monospacedDigit()
-                    .tracking(-1)
-                    .accessibilityIdentifier("countdown.value")
-                    .focused($isEditing)
-                    .onSubmit { value = LocalCountdown.normalizedDuration(value) }
-                    .onChange(of: isEditing) { _, editing in
-                        if !editing { value = LocalCountdown.normalizedDuration(value) }
-                    }
-                Button { value = LocalCountdown.normalizedDuration(value + 0.5) } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(Theme.accentDark)
-                        .frame(minWidth: 44, minHeight: 48)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("countdown.plus")
             }
         }
         .frame(minHeight: 56)

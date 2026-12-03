@@ -61,23 +61,12 @@ final class RecordFactoryTests: XCTestCase {
         XCTAssertTrue(record.pending, "既有物理来源记录仍保留待补状态；新物理运行不会调用此映射")
     }
 
-    func test_appSession_recordSnapshotsCountdownUsedForSession() {
+    func test_appSession_recordDoesNotStoreCountdownSnapshot() {
         let record = RecordFactory.makeRecord(
-            from: appSummary(), parameters: params, localCountdownSeconds: 14.5, context: context
+            from: appSummary(), parameters: params, context: context
         )
 
-        XCTAssertEqual(record.localCountdownSeconds, 14.5)
-    }
-
-    func test_physicalSession_recordDefaultsLocalCountdownToTwelveSeconds() {
-        let summary = SessionSummary(
-            origin: .physicalButton, manuallyStopped: false,
-            startedAt: Date(timeIntervalSince1970: 5_000), endedAt: Date(timeIntervalSince1970: 5_008)
-        )
-
-        let record = RecordFactory.makeRecord(from: summary, parameters: nil, context: .empty)
-
-        XCTAssertEqual(record.localCountdownSeconds, 12)
+        XCTAssertNil(record.localCountdownSeconds)
     }
 
     // MARK: - 待补（pending）规则：评分/液重/萃取时间/备注任一非空才清除

@@ -273,6 +273,22 @@
         }
       }
     },
+    "action.slideToStop": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slide right to stop grinding"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向右滑动停止研磨"
+          }
+        }
+      }
+    },
     "action.slideWaiting": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Wait for the grinder to be ready" } },
@@ -1827,38 +1843,6 @@
         }
       }
     },
-    "params.countdown": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local Countdown"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本机倒计时"
-          }
-        }
-      }
-    },
-    "params.countdown.local": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Display only · not sent to grinder"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅本机提示 · 不发送给磨豆机"
-          }
-        }
-      }
-    },
     "params.title": {
       "localizations": {
         "en": {
@@ -3391,38 +3375,6 @@
         }
       }
     },
-    "session.continue": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep Grinding"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "继续研磨"
-          }
-        }
-      }
-    },
-    "session.countdown": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local Countdown"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本机倒计时"
-          }
-        }
-      }
-    },
     "session.elapsed": {
       "localizations": {
         "en": {
@@ -3451,22 +3403,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "停止命令需要保持蓝牙连接；断线时请在磨豆机上停止。"
-          }
-        }
-      }
-    },
-    "session.stop.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stop grinding?"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "停止研磨？"
           }
         }
       }

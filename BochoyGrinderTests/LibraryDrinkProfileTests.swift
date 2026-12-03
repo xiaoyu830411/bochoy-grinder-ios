@@ -181,20 +181,12 @@ final class LibraryDrinkProfileTests: XCTestCase {
         XCTAssertEqual(first.dose, second.dose)
     }
 
-    func test_addProfile_handPourDrink_defaultsLocalCountdownToFifteenSeconds() {
-        let drink = store.addDrink(name: "周末手冲", type: .espresso)
+    func test_addProfile_doesNotAssignLocalCountdown() {
+        let drink = store.addDrink(name: "周末手冲", type: .pourover)
 
         let profile = store.addProfile(name: "标准", to: drink)
 
-        XCTAssertEqual(profile.localCountdownSeconds, 15)
-    }
-
-    func test_addProfile_otherDrink_defaultsLocalCountdownToTwelveSeconds() {
-        let drink = store.addDrink(name: "拿铁", type: .espresso)
-
-        let profile = store.addProfile(name: "标准", to: drink)
-
-        XCTAssertEqual(profile.localCountdownSeconds, 12)
+        XCTAssertNil(profile.localCountdownSeconds)
     }
 
     func test_addProfileFromWizard_savesCompleteDraft() {
@@ -203,8 +195,7 @@ final class LibraryDrinkProfileTests: XCTestCase {
         let grinder = store.addGrinder(id: UUID(), name: "吧台磨")
         let draft = NewProfileDraft(
             name: "浓郁版", beanIDs: [bean.id], grinderID: grinder.id, dose: 19.5,
-            parameters: GrindParameters(grind: 760, motor: 1100, feed: 76),
-            countdownSeconds: 14.5
+            parameters: GrindParameters(grind: 760, motor: 1100, feed: 76)
         )
 
         let profile = store.addProfile(draft, to: drink)
@@ -216,7 +207,7 @@ final class LibraryDrinkProfileTests: XCTestCase {
         XCTAssertEqual(profile.grind, 760)
         XCTAssertEqual(profile.motor, 1100)
         XCTAssertEqual(profile.feed, 76)
-        XCTAssertEqual(profile.localCountdownSeconds, 14.5)
+        XCTAssertNil(profile.localCountdownSeconds)
     }
 
     func test_addProfileFromWizard_clampsReferenceDoseToPrototypeMaximum() {

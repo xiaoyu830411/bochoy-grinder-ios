@@ -46,7 +46,30 @@ final class ScaffoldSmokeTests: XCTestCase {
         )
         let monospacedCount = source.components(separatedBy: ".monospacedDigit()").count - 1
 
-        XCTAssertGreaterThanOrEqual(monospacedCount, 2, "原生参数和本机倒计时输入都必须使用等宽数字")
+        XCTAssertEqual(monospacedCount, 1, "复用的原生参数输入必须使用等宽数字")
+    }
+
+    func test_stopSlideAction_usesDangerTint() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(
+            contentsOf: root.appendingPathComponent("BochoyGrinder/UI/SessionView.swift"),
+            encoding: .utf8
+        )
+
+        XCTAssertTrue(source.contains("SlideActionControl"))
+        XCTAssertTrue(source.contains("tint: Theme.danger"))
+    }
+
+    func test_recordDetail_doesNotRenderLegacyCountdown() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(
+            contentsOf: root.appendingPathComponent("BochoyGrinder/UI/RecordDetailView.swift"),
+            encoding: .utf8
+        )
+
+        XCTAssertFalse(source.contains("record.countdown.value"))
     }
 
     func test_beanCardActions_useDarkBlurredPrototypeOverlay() throws {

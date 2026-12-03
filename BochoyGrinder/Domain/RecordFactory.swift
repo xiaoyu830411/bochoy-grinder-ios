@@ -1,7 +1,7 @@
 import Foundation
 import GrinderBLE
 
-/// 自动建档工厂（ADR 0006）。TDD 骨架：行为全部错误，让测试先红。
+/// 自动建档工厂（ADR 0006）。
 enum RecordFactory {
 
     struct ConfigContext {
@@ -23,7 +23,6 @@ enum RecordFactory {
     static func makeRecord(
         from summary: SessionSummary,
         parameters: GrindParameters?,
-        localCountdownSeconds: Double = 12,
         context: ConfigContext
     ) -> GrindRecord {
         GrindRecord(
@@ -35,7 +34,7 @@ enum RecordFactory {
             grind: parameters.map { Int($0.grind) },
             motor: parameters.map { Int($0.motor) },
             feed: parameters.map { Int($0.feed) },
-            localCountdownSeconds: LocalCountdown.normalizedDuration(localCountdownSeconds)
+            localCountdownSeconds: nil
         )
     }
 

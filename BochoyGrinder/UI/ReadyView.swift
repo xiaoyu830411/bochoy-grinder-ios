@@ -236,39 +236,67 @@ private struct ReadyParam: View {
     }
 }
 
-/// 滑动启动：圆角轨道 + 进度填充 + 方形手柄；拖过 72% 才触发，否则回弹。
+/// 滑动启动：使用共用滑块，手柄占轨道三分之一。
 struct SlideToStart: View {
-
     var disabled = false
     let action: () -> Void
+
+    var body: some View {
+        SlideActionControl(
+            disabled: disabled,
+            tint: Theme.accent,
+            progressTint: Theme.blueSoft,
+            title: "action.slideToStart",
+            disabledTitle: "action.slideWaiting",
+            accessibilityLabel: "action.start",
+            icon: "arrow.right",
+            identifier: "slide.start",
+            action: action
+        )
+    }
+}
+
+/// 滑动操作：拖过可用行程的 72% 才触发，否则回弹；保留无障碍与键盘等价路径。
+struct SlideActionControl: View {
+    var disabled = false
+    var tint: Color
+    var progressTint: Color
+    var title: LocalizedStringKey
+    var disabledTitle: LocalizedStringKey? = nil
+    var accessibilityLabel: LocalizedStringKey
+    var icon: String
+    var identifier: String
+    let action: () -> Void
+
     @State private var gesture = SlideStartGesture()
     @State private var completed = false
     @FocusState private var keyboardFocused: Bool
-    private let thumbSize: CGFloat = 56
+    private let thumbHeight: CGFloat = 56
 
     var body: some View {
         GeometryReader { geometry in
             let trackWidth = geometry.size.width
-            let maxOffset = trackWidth - thumbSize - 8
+            let thumbWidth = trackWidth / 3
+            let maxOffset = trackWidth - thumbWidth - 8
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 19)
                     .fill(Color.oklch(0.23, 0.025, 255))
-                    .frame(height: thumbSize + 8)
+                    .frame(height: thumbHeight + 8)
                 RoundedRectangle(cornerRadius: 19)
-                    .fill(Theme.blueSoft)
-                    .frame(width: max(thumbSize + 8, gesture.offset + thumbSize + 8), height: thumbSize + 8)
-                Text(disabled ? "action.slideWaiting" : "action.slideToStart")
+                    .fill(progressTint)
+                    .frame(width: max(thumbWidth + 8, gesture.offset + thumbWidth + 8), height: thumbHeight + 8)
+                Text(disabled ? (disabledTitle ?? title) : title)
                     .font(.system(size: 14, weight: .semibold))
                     .frame(maxWidth: .infinity)
-                    .padding(.leading, 70)
+                    .padding(.leading, thumbWidth + 14)
                     .padding(.trailing, 15)
                     .foregroundStyle(Theme.muted)
                 RoundedRectangle(cornerRadius: 15)
-                    .fill(disabled ? Color.oklch(0.40, 0.025, 255) : Theme.accent)
-                    .frame(width: thumbSize, height: thumbSize)
-                    .overlay(Image(systemName: "arrow.right").foregroundStyle(.black))
+                    .fill(disabled ? Color.oklch(0.40, 0.025, 255) : tint)
+                    .frame(width: thumbWidth, height: thumbHeight)
+                    .overlay(Image(systemName: icon).foregroundStyle(.black))
                     .accessibilityElement()
-                    .accessibilityLabel("action.start")
+                    .accessibilityLabel(accessibilityLabel)
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction(.default) { perform() }
                     .focusable()
@@ -281,7 +309,7 @@ struct SlideToStart: View {
                         perform()
                         return .handled
                     }
-                    .accessibilityIdentifier("slide.start.handle")
+                    .accessibilityIdentifier("\(identifier).handle")
                     .offset(x: 4 + gesture.offset)
                     .onTapGesture { keyboardFocused = true }
                     .gesture(
@@ -291,15 +319,15 @@ struct SlideToStart: View {
                                 gesture.update(translation: value.translation.width, maxOffset: maxOffset)
                             }
                             .onEnded { value in
-                                var shouldStart = false
+                                var shouldPerform = false
                                 withAnimation(.spring) {
-                                    shouldStart = gesture.release(
+                                    shouldPerform = gesture.release(
                                         finalTranslation: value.translation.width,
                                         maxOffset: maxOffset,
                                         isEnabled: !disabled
                                     )
                                 }
-                                if shouldStart {
+                                if shouldPerform {
                                     completed.toggle()
                                     action()
                                 }
@@ -309,9 +337,9 @@ struct SlideToStart: View {
                     .disabled(disabled)
             }
         }
-        .frame(height: thumbSize + 8)
+        .frame(height: thumbHeight + 8)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("slide.start.track")
+        .accessibilityIdentifier("\(identifier).track")
         .sensoryFeedback(.success, trigger: completed)
     }
 

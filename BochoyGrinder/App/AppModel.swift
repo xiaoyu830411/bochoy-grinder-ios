@@ -139,9 +139,7 @@ final class AppModel {
                 motor: UInt16(newProfile.motor),
                 feed: UInt16(newProfile.feed)
             ),
-            savedDose: newProfile.dose,
-            savedCountdownSeconds: newProfile.localCountdownSeconds
-                ?? LocalCountdown.defaultDuration(forDrinkName: newDrink.name)
+            savedDose: newProfile.dose
         )
         refreshSessionConfig()
     }
@@ -511,9 +509,7 @@ final class AppModel {
                     motor: UInt16(selectedProfile?.motor ?? suggestion.motor),
                     feed: UInt16(selectedProfile?.feed ?? suggestion.feed)
                 ),
-                savedDose: selectedProfile?.dose ?? suggestion.dose,
-                savedCountdownSeconds: selectedProfile?.localCountdownSeconds
-                    ?? LocalCountdown.defaultDuration(forDrinkName: selection?.0.name)
+                savedDose: selectedProfile?.dose ?? suggestion.dose
             )
         } catch {
             fatalError("种子数据初始化失败：\(error)")
@@ -561,7 +557,6 @@ final class AppModel {
         profile.motor = Int(editState.savedParameters.motor)
         profile.feed = Int(editState.savedParameters.feed)
         profile.dose = editState.savedDose
-        profile.localCountdownSeconds = LocalCountdown.normalizedDuration(editState.savedCountdownSeconds)
         try? context.save()
         refreshSessionConfig()
         showToast(String(localized: "toast.saved"))

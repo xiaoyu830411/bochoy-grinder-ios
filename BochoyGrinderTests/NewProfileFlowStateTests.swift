@@ -93,24 +93,4 @@ final class NewProfileFlowStateTests: XCTestCase {
 
         XCTAssertEqual(state.steps, [.name, .beans, .parameters])
     }
-
-    func test_newHandPourProfile_defaultsCountdownToFifteenSeconds() {
-        let state = NewProfileFlowState(beans: [], grinders: [], drinkName: "周末手冲")
-
-        XCTAssertEqual(state.countdownSeconds, 15)
-    }
-
-    func test_newOtherProfile_defaultsCountdownToTwelveSeconds() {
-        let state = NewProfileFlowState(beans: [], grinders: [], drinkName: "拿铁")
-
-        XCTAssertEqual(state.countdownSeconds, 12)
-    }
-
-    func test_draft_capturesCurrentCountdown() {
-        let state = NewProfileFlowState(beans: [], grinders: [], drinkName: "拿铁")
-        state.name = "标准"
-        state.countdownSeconds = 14.5
-
-        XCTAssertEqual(state.draft.countdownSeconds, 14.5)
-    }
 }

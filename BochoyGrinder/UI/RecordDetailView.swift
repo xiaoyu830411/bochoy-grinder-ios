@@ -63,22 +63,6 @@ struct RecordDetailView: View {
                             .padding(.vertical, 17)
                             .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
                             .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
-
-                            if let countdown = record.localCountdownSeconds {
-                                HStack {
-                                    Label("session.countdown", systemImage: "timer")
-                                    Spacer()
-                                    HStack(spacing: 4) {
-                                        Text(verbatim: countdown.formatted(.number.precision(.fractionLength(0...1))))
-                                            .monospacedDigit()
-                                            .accessibilityIdentifier("record.countdown.value")
-                                        Text("unit.second.short")
-                                    }
-                                }
-                                .font(.system(size: 13))
-                                .foregroundStyle(Theme.muted)
-                                .padding(.vertical, 13)
-                            }
                         }
                     }
 

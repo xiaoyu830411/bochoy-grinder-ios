@@ -50,7 +50,7 @@ final class GrindProfile {
     var grind: Int
     var motor: Int
     var feed: Int
-    /// 旧数据为空时按饮品名称读取默认值；不进入 BLE 参数。
+    /// 仅为兼容旧 SwiftData 数据保留；不再编辑、展示或写入新值（ADR 0009）。
     var localCountdownSeconds: Double?
     var createdAt: Date
 
@@ -100,7 +100,7 @@ final class GrindRecord {
     var grind: Int?
     var motor: Int?
     var feed: Int?
-    /// 本次实际使用的本机倒计时快照；不进入 BLE 参数。
+    /// 旧记录快照仅为兼容保留；新记录不写值，详情不再展示（ADR 0009）。
     var localCountdownSeconds: Double?
 
     // 补录：一律留空待填，不用参考豆重预填（ADR 0006）

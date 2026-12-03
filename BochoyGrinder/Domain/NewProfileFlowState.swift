@@ -7,7 +7,6 @@ struct NewProfileDraft {
     let grinderID: UUID?
     let dose: Double
     let parameters: GrindParameters
-    var countdownSeconds: Double = 12
 }
 
 /// 新建配置分步流程的可测试状态。
@@ -28,13 +27,12 @@ final class NewProfileFlowState {
     var showsFinishedBeans = false
     var dose: Double = 18
     var parameters = GrindParameters(grind: 830, motor: 1200, feed: 88)
-    var countdownSeconds: Double
 
     var draft: NewProfileDraft {
         NewProfileDraft(
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             beanIDs: selectedBeanIDs, grinderID: selectedGrinderID,
-            dose: dose, parameters: parameters, countdownSeconds: countdownSeconds
+            dose: dose, parameters: parameters
         )
     }
 
@@ -50,11 +48,10 @@ final class NewProfileFlowState {
         }
     }
 
-    init(beans: [Bean], grinders: [Grinder], drinkName: String? = nil) {
+    init(beans: [Bean], grinders: [Grinder]) {
         self.beans = beans
         self.grinders = grinders
         selectedGrinderID = grinders.first?.id
-        countdownSeconds = LocalCountdown.defaultDuration(forDrinkName: drinkName)
     }
 
     private var stepIndex = 0

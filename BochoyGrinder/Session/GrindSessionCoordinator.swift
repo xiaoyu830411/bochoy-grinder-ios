@@ -26,7 +26,6 @@ final class GrindSessionCoordinator {
     private let contextProvider: () -> RecordFactory.ConfigContext
     private let controlPreferences: GrinderControlPreferenceStore?
     private(set) var pushedParameters: GrindParameters?
-    private(set) var pushedCountdownSeconds: Double?
     private var pushedContext: RecordFactory.ConfigContext?
     private var parameterAdjustmentInProgress = false
     private var parameterAdjustmentVerified = false
@@ -115,7 +114,7 @@ final class GrindSessionCoordinator {
     }
 
     /// 发送当前参数（ADR 0004）。回读一致才进入 readyToStart（DECISIONS §4）。
-    func send(_ parameters: GrindParameters, localCountdownSeconds: Double = 12) async {
+    func send(_ parameters: GrindParameters) async {
         guard isConnected else {
             phase = .failure("grinder.not.connected")
             return
@@ -124,7 +123,6 @@ final class GrindSessionCoordinator {
         phase = .sending
         parameterAdjustmentVerified = false
         pushedParameters = parameters
-        pushedCountdownSeconds = LocalCountdown.normalizedDuration(localCountdownSeconds)
         pushedContext = currentContext()
         do {
             try await controller.pushAllAndVerify(
@@ -173,9 +171,8 @@ final class GrindSessionCoordinator {
     func acknowledgeStartFailure() { startError = nil }
 
     /// 参数页只捕获快照；真正的 BLE 同步由准备页触发。
-    func beginPreparation(_ parameters: GrindParameters, localCountdownSeconds: Double = 12) {
+    func beginPreparation(_ parameters: GrindParameters) {
         pushedParameters = parameters
-        pushedCountdownSeconds = LocalCountdown.normalizedDuration(localCountdownSeconds)
         pushedContext = currentContext()
         phase = .awaitingSync
     }
@@ -183,20 +180,18 @@ final class GrindSessionCoordinator {
     /// 每个准备入口只允许自动同步一次；重试与重连走手动路径。
     func synchronizePreparedParameters() async {
         guard case .awaitingSync = phase, let parameters = pushedParameters else { return }
-        await send(parameters, localCountdownSeconds: pushedCountdownSeconds ?? 12)
+        await send(parameters)
     }
 
     func retryPreparation() async {
         guard let parameters = pushedParameters else { return }
-        let countdown = pushedCountdownSeconds ?? 12
-        await send(parameters, localCountdownSeconds: countdown)
+        await send(parameters)
     }
 
     /// 自动重连只恢复同一份准备快照，等待用户主动重新同步，不写任何命令。
     func restorePreparation(from previous: GrindSessionCoordinator) {
         guard let parameters = previous.pushedParameters else { return }
         pushedParameters = parameters
-        pushedCountdownSeconds = previous.pushedCountdownSeconds
         pushedContext = previous.pushedContext
         phase = .failure("ready.resyncRequired")
     }
@@ -210,7 +205,6 @@ final class GrindSessionCoordinator {
             return
         }
         pushedParameters = nil
-        pushedCountdownSeconds = nil
         pushedContext = nil
         parameterAdjustmentVerified = false
         startError = nil
@@ -264,7 +258,6 @@ final class GrindSessionCoordinator {
             break // 保留准备快照，供重连后的手动重新同步使用。
         case .idle, .starting, .grinding:
             pushedParameters = nil
-            pushedCountdownSeconds = nil
             pushedContext = nil
         }
         physicalGrinderName = nil
@@ -329,14 +322,12 @@ final class GrindSessionCoordinator {
             }
             let record = RecordFactory.makeRecord(
                 from: summary, parameters: pushedParameters,
-                localCountdownSeconds: pushedCountdownSeconds ?? 12,
                 context: context
             )
             completedRecord = record
             modelContext.insert(record)
             try? modelContext.save()
             pushedParameters = nil
-            pushedCountdownSeconds = nil
             pushedContext = nil
             phase = .idle
             showsQuickCapture = true

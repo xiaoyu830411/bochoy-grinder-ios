@@ -121,34 +121,16 @@ final class ProfileSelectionTests: XCTestCase {
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<GrindProfile>()), 1)
     }
 
-    func test_selectProfile_loadsSavedLocalCountdown() {
-        let other = makeProfile(name: "深烘", drink: model.drink, grind: 500)
-        other.localCountdownSeconds = 14.5
-
+    func test_saveConfig_preservesLegacyLocalCountdownWithoutNormalizing() {
+        let other = makeProfile(name: "旧配置", drink: model.drink, grind: 500)
+        other.localCountdownSeconds = 12.3
         model.selectProfile(other, drink: model.drink)
-
-        XCTAssertEqual(model.editState.editingCountdownSeconds, 14.5)
-        XCTAssertEqual(model.editState.savedCountdownSeconds, 14.5)
-    }
-
-    func test_selectLegacyHandPourProfile_usesFifteenSecondDefaultCountdown() {
-        let handPour = Drink(name: "周末手冲", type: .other, sortOrder: 2)
-        let other = makeProfile(name: "旧配置", drink: handPour, grind: 500)
-        other.localCountdownSeconds = nil
-
-        model.selectProfile(other, drink: handPour)
-
-        XCTAssertEqual(model.editState.editingCountdownSeconds, 15)
-    }
-
-    func test_saveConfig_persistsLocalCountdown() {
-        let other = makeProfile(name: "深烘", drink: model.drink, grind: 500)
-        model.selectProfile(other, drink: model.drink)
-        model.editState.editingCountdownSeconds = 14.5
+        model.editState.editingParameters.grind = 555
 
         model.saveConfig()
 
-        XCTAssertEqual(other.localCountdownSeconds, 14.5)
+        XCTAssertEqual(other.grind, 555)
+        XCTAssertEqual(other.localCountdownSeconds, 12.3, "旧字段只为兼容保留，保存其他参数时不得改写")
     }
 
     func test_linkBeanToCurrentProfile_updatesSessionContext() {

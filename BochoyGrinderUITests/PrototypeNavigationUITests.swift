@@ -146,12 +146,7 @@ final class PrototypeNavigationUITests: XCTestCase {
         start.press(forDuration: 0.1, thenDragTo: end)
         XCTAssertTrue(app.staticTexts["研磨中"].waitForExistence(timeout: 5))
         capture("session")
-
-        app.buttons["停止研磨"].tap()
-        let confirmation = app.descendants(matching: .any)["prototype.confirmation"]
-        XCTAssertTrue(confirmation.waitForExistence(timeout: 3))
-        capture("stop-confirmation")
-        confirmation.buttons["停止研磨"].tap()
+        slideStop(in: app)
         XCTAssertTrue(app.staticTexts["补录本次研磨"].waitForExistence(timeout: 5))
         capture("quick-capture")
 
@@ -676,7 +671,7 @@ final class PrototypeNavigationUITests: XCTestCase {
         let motor = app.textFields["parameter.motor.value"]
         XCTAssertTrue(grind.waitForExistence(timeout: 3))
         XCTAssertEqual(motor.value as? String, "1200", "四位原生参数必须完整显示，不使用千分位")
-        for identifier in ["parameter.motor.value", "parameter.feed.value", "countdown.value"] {
+        for identifier in ["parameter.motor.value", "parameter.feed.value"] {
             let field = app.textFields[identifier]
             XCTAssertTrue(field.exists, "缺少参数输入框 \(identifier)")
             XCTAssertEqual(field.frame.midX, grind.frame.midX, accuracy: 1, "\(identifier) 必须与研磨度输入框同列居中")
@@ -685,23 +680,17 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
-    func test_configCountdown_editAndSave_persistsValue() {
+    func test_configParameters_doNotShowCountdown() {
         let app = launchApp()
         app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
         app.staticTexts["拿铁标准"].tap()
 
-        let countdown = app.textFields["countdown.value"]
-        XCTAssertTrue(countdown.waitForExistence(timeout: 3))
-        replaceText(in: countdown, with: "14.5")
-        app.buttons["保存"].tap()
-        app.buttons["prototype.back"].tap()
-        app.staticTexts["拿铁标准"].tap()
-
-        XCTAssertEqual(app.textFields["countdown.value"].value as? String, "14.5")
+        XCTAssertTrue(app.textFields["parameter.grind.value"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.textFields["countdown.value"].exists)
     }
 
     @MainActor
-    func test_newHandPourProfile_countdownDefaultsToFifteenAndSavesEdit() {
+    func test_newProfileParameters_saveWithoutCountdown() {
         let app = launchApp()
         app.buttons["新建饮品"].tap()
         let drinkName = app.textFields.firstMatch
@@ -714,18 +703,15 @@ final class PrototypeNavigationUITests: XCTestCase {
         profileName.typeText("手冲标准")
         app.buttons["继续"].tap()
 
-        let countdown = app.textFields["countdown.value"]
-        XCTAssertTrue(countdown.waitForExistence(timeout: 3))
-        XCTAssertEqual(countdown.value as? String, "15")
-        replaceText(in: countdown, with: "14.5")
+        XCTAssertTrue(app.textFields["parameter.grind.value"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.textFields["countdown.value"].exists)
         app.buttons["保存研磨配置"].tap()
-        app.staticTexts["手冲标准"].tap()
 
-        XCTAssertEqual(app.textFields["countdown.value"].value as? String, "14.5")
+        XCTAssertTrue(app.staticTexts["手冲标准"].waitForExistence(timeout: 3))
     }
 
     @MainActor
-    func test_sessionCountdown_reachesZeroWithoutEndingOrNavigating() {
+    func test_sessionElapsed_countsUpFromRealGrindingWithoutEnding() {
         let app = launchApp()
         app.buttons["nav.settings"].tap()
         app.buttons["重试"].tap()
@@ -733,10 +719,6 @@ final class PrototypeNavigationUITests: XCTestCase {
         app.buttons["nav.drinks"].tap()
         app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
         app.staticTexts["拿铁标准"].tap()
-        let countdown = app.textFields["countdown.value"]
-        XCTAssertTrue(countdown.waitForExistence(timeout: 3))
-        replaceText(in: countdown, with: "1")
-        XCTAssertEqual(countdown.value as? String, "1")
         app.buttons["发送到磨豆机"].tap()
         let handle = app.descendants(matching: .any)["slide.start.handle"]
         XCTAssertTrue(handle.waitForExistence(timeout: 5))
@@ -744,46 +726,49 @@ final class PrototypeNavigationUITests: XCTestCase {
         handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.1, thenDragTo: track.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)))
         XCTAssertTrue(app.staticTexts["研磨中"].waitForExistence(timeout: 5))
-        let remaining = app.descendants(matching: .any)["session.countdown.value"]
-        XCTAssertTrue(remaining.waitForExistence(timeout: 2))
-        XCTAssertTrue(app.descendants(matching: .any)["session.countdown.value"].waitForExistence(timeout: 2))
-        Thread.sleep(forTimeInterval: 1.5)
+        let elapsed = app.descendants(matching: .any)["session.elapsed.value"]
+        XCTAssertTrue(elapsed.waitForExistence(timeout: 2))
+        let reachedTwoSeconds = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label MATCHES %@", "^[2-9][0-9]*$"), object: elapsed
+        )
+        wait(for: [reachedTwoSeconds], timeout: 4)
 
-        XCTAssertEqual(remaining.label, "0.0")
         XCTAssertTrue(app.staticTexts["研磨中"].exists)
-        XCTAssertTrue(app.buttons["停止研磨"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
         XCTAssertFalse(app.staticTexts["补录本次研磨"].exists)
         XCTAssertFalse(app.staticTexts["记录详情"].exists)
-        capture("session-countdown-zero")
+        capture("session-elapsed")
     }
 
     @MainActor
-    func test_recordDetail_showsActualLocalCountdownSnapshot() {
+    func test_sessionContent_topAlignsWithOtherPages() {
         let app = launchApp()
-        app.buttons["nav.settings"].tap()
-        app.buttons["重试"].tap()
-        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
-        app.buttons["nav.drinks"].tap()
-        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
-        app.staticTexts["拿铁标准"].tap()
-        let countdown = app.textFields["countdown.value"]
-        XCTAssertTrue(countdown.waitForExistence(timeout: 3))
-        replaceText(in: countdown, with: "14.5")
-        app.buttons["发送到磨豆机"].tap()
-        let handle = app.descendants(matching: .any)["slide.start.handle"]
-        XCTAssertTrue(handle.waitForExistence(timeout: 5))
-        let track = app.descendants(matching: .any)["slide.start.track"]
-        handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.1, thenDragTo: track.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)))
-        XCTAssertTrue(app.buttons["停止研磨"].waitForExistence(timeout: 5))
-        app.buttons["停止研磨"].tap()
-        app.descendants(matching: .any)["prototype.confirmation"].buttons["停止研磨"].tap()
-        XCTAssertTrue(app.buttons["跳过"].waitForExistence(timeout: 5))
-        app.buttons["跳过"].tap()
+        openReadyForStart(in: app)
+        let readyTitleTop = app.staticTexts["磨豆机准备"].frame.minY
+        let startHandle = app.descendants(matching: .any)["slide.start.handle"]
+        let startTrack = app.descendants(matching: .any)["slide.start.track"]
+        startHandle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.1,
+            thenDragTo: startTrack.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5))
+        )
+        let sessionTitle = app.staticTexts["研磨中"]
+        XCTAssertTrue(sessionTitle.waitForExistence(timeout: 5))
 
-        let snapshot = app.staticTexts["record.countdown.value"]
-        XCTAssertTrue(snapshot.waitForExistence(timeout: 3))
-        XCTAssertEqual(snapshot.label, "14.5")
+        XCTAssertLessThanOrEqual(
+            sessionTitle.frame.minY,
+            readyTitleTop + 1,
+            "研磨页标题及后续内容应从顶部排列，不能被弹性空间推到页面中段"
+        )
+        capture("session-top-aligned")
+    }
+
+    @MainActor
+    func test_recordDetail_doesNotShowLegacyCountdown() {
+        let app = launchApp()
+        openCompletedDemoRecord(in: app)
+
+        XCTAssertTrue(app.staticTexts["记录详情"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["record.countdown.value"].exists)
     }
 
     @MainActor
@@ -887,6 +872,17 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
+    func test_startSliderHandle_isOneThirdOfTrackWidth() {
+        let app = launchApp()
+        openReadyForStart(in: app)
+        let handle = app.descendants(matching: .any)["slide.start.handle"]
+        let track = app.descendants(matching: .any)["slide.start.track"]
+        XCTAssertTrue(handle.waitForExistence(timeout: 3))
+
+        XCTAssertEqual(handle.frame.width, track.frame.width / 3, accuracy: 1)
+    }
+
+    @MainActor
     func test_slideStart_normalTap_doesNotStart() {
         let app = launchApp()
         openReadyForStart(in: app)
@@ -900,18 +896,48 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
-    func test_stopConfirmation_warnsThatBluetoothConnectionIsRequired() {
+    func test_slideStop_requiresDragAndStopsWithoutConfirmation() {
+        let app = launchApp()
+        openReadyForStart(in: app)
+        let startHandle = app.descendants(matching: .any)["slide.start.handle"]
+        let startTrack = app.descendants(matching: .any)["slide.start.track"]
+        startHandle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.1,
+            thenDragTo: startTrack.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5))
+        )
+        XCTAssertTrue(app.staticTexts["研磨中"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["停止命令需要保持蓝牙连接；断线时请在磨豆机上停止。"].exists)
+        let stopHandle = app.descendants(matching: .any)["slide.stop.handle"]
+        let stopTrack = app.descendants(matching: .any)["slide.stop.track"]
+        XCTAssertTrue(stopHandle.waitForExistence(timeout: 3))
+        XCTAssertEqual(stopHandle.frame.width, stopTrack.frame.width / 3, accuracy: 1)
+
+        stopHandle.tap()
+        XCTAssertTrue(app.staticTexts["研磨中"].exists)
+        stopHandle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.1,
+            thenDragTo: stopTrack.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5))
+        )
+
+        XCTAssertTrue(app.staticTexts["补录本次研磨"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["prototype.confirmation"].exists)
+    }
+
+    @MainActor
+    func test_slideStop_accessibilityEquivalent_stopsGrinding() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-accessibility"]
         app.launch()
         openReadyForStart(in: app)
         app.buttons["slide.start.accessible"].tap()
         XCTAssertTrue(app.staticTexts["研磨中"].waitForExistence(timeout: 5))
-        app.buttons["停止研磨"].tap()
+        let accessibleStop = app.buttons["slide.stop.accessible"]
+        XCTAssertTrue(accessibleStop.waitForExistence(timeout: 3))
 
-        let confirmation = app.descendants(matching: .any)["prototype.confirmation"]
-        XCTAssertTrue(confirmation.waitForExistence(timeout: 3))
-        XCTAssertTrue(confirmation.staticTexts["停止命令需要保持蓝牙连接；断线时请在磨豆机上停止。"].exists)
+        accessibleStop.tap()
+
+        XCTAssertTrue(app.staticTexts["补录本次研磨"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["prototype.confirmation"].exists)
     }
 
     @MainActor
@@ -946,8 +972,7 @@ final class PrototypeNavigationUITests: XCTestCase {
         openReadyForStart(in: app)
         app.buttons["slide.start.accessible"].tap()
         XCTAssertTrue(app.staticTexts["研磨中"].waitForExistence(timeout: 5))
-        app.buttons["停止研磨"].tap()
-        app.descendants(matching: .any)["prototype.confirmation"].buttons["停止研磨"].tap()
+        app.buttons["slide.stop.accessible"].tap()
         XCTAssertTrue(app.staticTexts["补录本次研磨"].waitForExistence(timeout: 5))
         app.buttons["跳过"].tap()
         XCTAssertTrue(app.buttons["跳过"].waitForNonExistence(timeout: 3), "等待补录弹层完全关闭")
@@ -1398,17 +1423,16 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
-    func test_recordDetail_nativeParametersHaveSeparatorsAndSeparateCountdown() {
+    func test_recordDetail_nativeParametersHaveSeparatorsWithoutCountdown() {
         let app = launchApp()
         openCompletedDemoRecord(in: app)
 
         let feed = app.staticTexts["record.feed.value"]
-        let countdown = app.staticTexts["record.countdown.value"]
-        XCTAssertTrue(countdown.waitForExistence(timeout: 3))
+        XCTAssertTrue(feed.waitForExistence(timeout: 3))
         let separators = app.descendants(matching: .any)
             .matching(identifier: "record.param.separator").allElementsBoundByIndex
         XCTAssertEqual(separators.count, 2, "三个原生参数之间各有一条分隔线")
-        XCTAssertGreaterThan(countdown.frame.minY, feed.frame.maxY, "本机倒计时独立成行，不挤成第四列")
+        XCTAssertFalse(app.descendants(matching: .any)["record.countdown.value"].exists)
         capture("record-detail-native-parameters")
     }
 
@@ -1713,6 +1737,17 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
+    private func slideStop(in app: XCUIApplication) {
+        let handle = app.descendants(matching: .any)["slide.stop.handle"]
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        let track = app.descendants(matching: .any)["slide.stop.track"]
+        handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.1,
+            thenDragTo: track.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5))
+        )
+    }
+
+    @MainActor
     private func openCompletedDemoRecord(in app: XCUIApplication) {
         app.buttons["nav.settings"].tap()
         app.buttons["重试"].tap()
@@ -1729,8 +1764,7 @@ final class PrototypeNavigationUITests: XCTestCase {
             thenDragTo: track.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5))
         )
         XCTAssertTrue(app.staticTexts["研磨中"].waitForExistence(timeout: 5))
-        app.buttons["停止研磨"].tap()
-        app.descendants(matching: .any)["prototype.confirmation"].buttons["停止研磨"].tap()
+        slideStop(in: app)
         XCTAssertTrue(app.staticTexts["补录本次研磨"].waitForExistence(timeout: 3))
         let skip = app.buttons["跳过"]
         XCTAssertTrue(skip.waitForExistence(timeout: 3))

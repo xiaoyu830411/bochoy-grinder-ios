@@ -97,14 +97,13 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params, localCountdownSeconds: 14.5)
+        await sut.send(params)
         try await completeParameterAdjustment(fake)
 
         await fake.reset()
         try await settle()
 
         XCTAssertEqual(sut.pushedParameters, params)
-        XCTAssertEqual(sut.pushedCountdownSeconds, 14.5)
     }
 
     func test_connectWhenPhysicalSessionAlreadyRunning_exposesPhysicalActivity() async throws {
@@ -163,11 +162,10 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         try await sut.connect()
         let operationsBeforePreparation = await fake.snapshotOps()
 
-        sut.beginPreparation(params, localCountdownSeconds: 14.5)
+        sut.beginPreparation(params)
 
         XCTAssertEqual(sut.phase, .awaitingSync)
         XCTAssertEqual(sut.pushedParameters, params)
-        XCTAssertEqual(sut.pushedCountdownSeconds, 14.5)
         let operationsAfterPreparation = await fake.snapshotOps()
         XCTAssertEqual(operationsAfterPreparation, operationsBeforePreparation)
     }
@@ -268,7 +266,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
         await fake.setWriteDelayNanos(50_000_000)
 
-        let sendTask = Task { await sut.send(params, localCountdownSeconds: 14.5) }
+        let sendTask = Task { await sut.send(params) }
         try await Task.sleep(nanoseconds: 80_000_000)
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         await sendTask.value
@@ -280,7 +278,6 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         try await settle()
         XCTAssertEqual(sut.phase, .readyToStart(params))
         XCTAssertTrue(sut.isReadyForStart)
-        XCTAssertEqual(sut.pushedCountdownSeconds, 14.5)
     }
 
     func test_bootSign5Adjustment_idleDoesNotCreatePhysicalRecord() async throws {
@@ -379,7 +376,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, context) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params, localCountdownSeconds: 14.5)
+        await sut.send(params)
         try await completeParameterAdjustment(fake)
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await settle()
@@ -390,7 +387,6 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         XCTAssertTrue(try context.fetch(FetchDescriptor<GrindRecord>()).isEmpty)
         XCTAssertNil(sut.completedRecord)
         XCTAssertEqual(sut.phase, .readyToStart(params))
-        XCTAssertEqual(sut.pushedCountdownSeconds, 14.5)
         XCTAssertFalse(sut.showsQuickCapture)
     }
 
@@ -449,12 +445,11 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
         await fake.setWriteDelayNanos(500_000_000)
 
-        let sendTask = Task { await sut.send(params, localCountdownSeconds: 14.5) }
+        let sendTask = Task { await sut.send(params) }
         try await Task.sleep(nanoseconds: 50_000_000)
 
         XCTAssertEqual(sut.phase, .sending)
         XCTAssertEqual(sut.pushedParameters, params, "进入同步页时必须立即展示本次发送的参数快照")
-        XCTAssertEqual(sut.pushedCountdownSeconds, 14.5)
         sendTask.cancel()
         _ = await sendTask.value
     }
@@ -464,7 +459,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
         await fake.setReadFailures([.feedRPM])
-        await sut.send(params, localCountdownSeconds: 14.5)
+        await sut.send(params)
         await fake.setReadFailures([])
         let operationCount = await fake.snapshotOps().count
 
@@ -472,7 +467,6 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         try await completeParameterAdjustment(fake)
 
         XCTAssertEqual(sut.phase, .readyToStart(params))
-        XCTAssertEqual(sut.pushedCountdownSeconds, 14.5)
         let operations = await fake.snapshotOps()
         let retriedWrites = operations.dropFirst(operationCount).compactMap { operation -> FakeTransport.Op? in
             guard case .write = operation else { return nil }
@@ -519,7 +513,6 @@ final class GrindSessionCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(sut.phase, .idle)
         XCTAssertNil(sut.pushedParameters)
-        XCTAssertNil(sut.pushedCountdownSeconds)
         let operationsAfterCancel = await fake.snapshotOps()
         XCTAssertEqual(operationsAfterCancel, operationsBeforeCancel)
     }
@@ -536,7 +529,6 @@ final class GrindSessionCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(sut.phase, .idle, "返回配置列表必须退出本次可启动状态")
         XCTAssertNil(sut.pushedParameters)
-        XCTAssertNil(sut.pushedCountdownSeconds)
         let operationsAfterCancel = await fake.snapshotOps()
         XCTAssertEqual(operationsAfterCancel, operationsBeforeCancel, "取消准备不得写入停止或清除命令")
     }
@@ -773,11 +765,11 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         XCTAssertTrue(records.first?.pending ?? false)
     }
 
-    func test_appSession_recordUsesCountdownCapturedWhenSending() async throws {
+    func test_appSession_recordDoesNotStoreLegacyCountdown() async throws {
         let (sut, fake, context) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params, localCountdownSeconds: 14.5)
+        await sut.send(params)
         try await completeParameterAdjustment(fake)
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
@@ -786,7 +778,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         try await settle()
 
         let record = try XCTUnwrap(context.fetch(FetchDescriptor<GrindRecord>()).first)
-        XCTAssertEqual(record.localCountdownSeconds, 14.5)
+        XCTAssertNil(record.localCountdownSeconds)
     }
 
     func test_parameterAdjustmentNotificationAfterFinalWrite_waitsForIdleWithoutOpeningSession() async throws {

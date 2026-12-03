@@ -286,7 +286,7 @@ final class PairedGrinderTests: XCTestCase {
         let parameters = GrindParameters(grind: 830, motor: 1200, feed: 88)
         let disconnected = try XCTUnwrap(model.coordinator(for: id))
         await fakes[0].setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await disconnected.send(parameters, localCountdownSeconds: 14.5)
+        await disconnected.send(parameters)
 
         await fakes[0].reset()
         try await Task.sleep(for: .milliseconds(400))
@@ -295,7 +295,6 @@ final class PairedGrinderTests: XCTestCase {
         let reconnected = try XCTUnwrap(model.coordinator(for: id))
         XCTAssertFalse(reconnected === disconnected)
         XCTAssertEqual(reconnected.pushedParameters, parameters)
-        XCTAssertEqual(reconnected.pushedCountdownSeconds, 14.5)
         guard case .failure = reconnected.phase else {
             return XCTFail("重连后必须等待手动重新同步，不能直接恢复可启动状态")
         }
@@ -311,7 +310,6 @@ final class PairedGrinderTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
 
         XCTAssertEqual(reconnected.phase, .readyToStart(parameters))
-        XCTAssertEqual(reconnected.pushedCountdownSeconds, 14.5)
         let retriedWrites = await fakes[1].snapshotOps().compactMap { operation -> FakeTransport.Op? in
             guard case .write = operation else { return nil }
             return operation

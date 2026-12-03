@@ -182,8 +182,7 @@ struct LibraryStore {
         let suggestion = Self.defaultParameters()
         let profile = GrindProfile(
             name: name, drinkId: drink.id, beanIds: [], grinderId: nil,
-            dose: suggestion.dose, grind: suggestion.grind, motor: suggestion.motor, feed: suggestion.feed,
-            localCountdownSeconds: LocalCountdown.defaultDuration(forDrinkName: drink.name)
+            dose: suggestion.dose, grind: suggestion.grind, motor: suggestion.motor, feed: suggestion.feed
         )
         context.insert(profile)
         try? context.save()
@@ -196,8 +195,7 @@ struct LibraryStore {
             name: draft.name, drinkId: drink.id, beanIds: draft.beanIDs,
             grinderId: draft.grinderID, dose: ReferenceDose.normalized(draft.dose),
             grind: Int(draft.parameters.grind), motor: Int(draft.parameters.motor),
-            feed: Int(draft.parameters.feed),
-            localCountdownSeconds: LocalCountdown.normalizedDuration(draft.countdownSeconds)
+            feed: Int(draft.parameters.feed)
         )
         context.insert(profile)
         try? context.save()

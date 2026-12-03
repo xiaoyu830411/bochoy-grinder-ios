@@ -16,7 +16,7 @@ struct NewProfileFlowView: View {
         self.drink = drink
         self.store = store
         self.onAddGrinder = onAddGrinder
-        let flow = NewProfileFlowState(beans: beans, grinders: grinders, drinkName: drink.name)
+        let flow = NewProfileFlowState(beans: beans, grinders: grinders)
         let suggestion = LibraryStore.defaultParameters()
         flow.parameters = GrindParameters(
             grind: UInt16(suggestion.grind), motor: UInt16(suggestion.motor), feed: UInt16(suggestion.feed)
@@ -143,7 +143,6 @@ struct NewProfileFlowView: View {
             ParameterRow(title: "params.grind", identifier: "parameter.grind.value", value: $flow.parameters.grind, range: 0...1500)
             ParameterRow(title: "params.motor", identifier: "parameter.motor.value", value: $flow.parameters.motor, range: 0...1500)
             ParameterRow(title: "params.feed", identifier: "parameter.feed.value", value: $flow.parameters.feed, range: 0...150)
-            LocalCountdownRow(value: $flow.countdownSeconds)
             HStack(spacing: 12) {
                 Image(systemName: "scalemass").foregroundStyle(Theme.accent)
                 VStack(alignment: .leading, spacing: 3) {
