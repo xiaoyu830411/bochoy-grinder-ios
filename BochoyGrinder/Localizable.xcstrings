@@ -4465,6 +4465,263 @@
         }
       }
     }
+,
+    "settings.language": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语言"
+          }
+        }
+      }
+    },
+    "settings.language.system": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow System"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随系统"
+          }
+        }
+      }
+    },
+    "settings.language.zhHans": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "简体中文"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "简体中文"
+          }
+        }
+      }
+    },
+    "settings.language.en": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
+          }
+        }
+      }
+    },
+    "settings.safety": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safe Use"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安全使用提醒"
+          }
+        }
+      }
+    },
+    "safety.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safe Use"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安全使用提醒"
+          }
+        }
+      }
+    },
+    "safety.compatibility": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use this app only with CRYSTAL grinders and firmware versions whose compatibility has been verified. Do not use app controls with unverified hardware or firmware."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本 App 仅用于已验证兼容的 CRYSTAL 磨豆机及固件。未验证的机型或固件，请勿使用 App 控制。"
+          }
+        }
+      }
+    },
+    "safety.monitor.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monitor the grinder at all times"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全程观察设备"
+          }
+        }
+      }
+    },
+    "safety.monitor.body": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stay next to the grinder and monitor it throughout operation. Never leave it unattended or allow children to operate it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作时请留在磨豆机旁，持续观察设备及研磨状态，不要无人值守。请勿让儿童操作。"
+          }
+        }
+      }
+    },
+    "safety.bluetooth.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Do not rely on Bluetooth for safety"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不要依赖蓝牙保障安全"
+          }
+        }
+      }
+    },
+    "safety.bluetooth.body": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth controls and status updates may be delayed, interrupted, or unknown. This app is not a safety device. Do not start grinding if the connection is lost or the device state is unknown."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "蓝牙控制和状态更新可能延迟、中断或出现未知状态。App 不是安全保护装置；连接中断或状态未知时，不要尝试启动。"
+          }
+        }
+      }
+    },
+    "safety.stop.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use the grinder’s own controls when something is wrong"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "异常时使用设备自身控制"
+          }
+        }
+      }
+    },
+    "safety.stop.body": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To stop the grinder or respond to abnormal operation, immediately use the grinder’s own stop or power controls. Do not rely on this app as the only way to stop it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要停止或发现异常时，请立即使用磨豆机自身的停止或电源控制。不要依赖 App 作为唯一的停止手段。"
+          }
+        }
+      }
+    },
+    "safety.manual.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow the grinder’s manual"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "遵守磨豆机说明书"
+          }
+        }
+      }
+    },
+    "safety.manual.body": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never bypass safety guards or interlocks. Keep hands and tools away from moving parts while the grinder is running or its burrs may move."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请勿绕过设备的安全保护或联锁。设备运行或刀盘可能运动时，勿将手或工具伸入运动部件。"
+          }
+        }
+      }
+    },
+    "safety.acknowledge": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I Have Read and Understood"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我已阅读并理解"
+          }
+        }
+      }
+    }
   },
   "version": "1.0"
 }

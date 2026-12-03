@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var editing: Grinder?
     @State private var showPairing = false
     @State private var diagnosticExport: DiagnosticExport?
+    @State private var showSafety = false
 
     var body: some View {
         NavigationStack {
@@ -84,6 +85,33 @@ struct SettingsView: View {
                     }
 
                     Section {
+                        Picker("settings.language", selection: Binding(
+                            get: { model.appLanguage },
+                            set: { model.appLanguage = $0 }
+                        )) {
+                            Text("settings.language.system").tag(AppLanguage.system)
+                            Text("settings.language.zhHans").tag(AppLanguage.zhHans)
+                            Text("settings.language.en").tag(AppLanguage.en)
+                        }
+                        .pickerStyle(.menu)
+                        .accessibilityIdentifier("settings.language.picker")
+                        .listRowBackground(Theme.bg)
+                        .listRowSeparatorTint(Theme.line)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 22, bottom: 8, trailing: 22))
+                    }
+
+                    Section {
+                        Button { showSafety = true } label: {
+                            Label("settings.safety", systemImage: "exclamationmark.shield")
+                                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                        }
+                        .accessibilityIdentifier("settings.safety")
+                        .listRowBackground(Theme.bg)
+                        .listRowSeparatorTint(Theme.line)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 22, bottom: 0, trailing: 22))
+                    }
+
+                    Section {
                         Button {
                             Task {
                                 let text = await model.exportDiagnostics()
@@ -113,6 +141,20 @@ struct SettingsView: View {
                 GrinderRenameSheet(grinder: grinder) { name in
                     model.renameGrinder(grinder, to: name)
                     editing = nil
+                }
+            }
+            .sheet(isPresented: $showSafety) {
+                NavigationStack {
+                    SafetyUseContentView()
+                        .navigationTitle("safety.title")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("action.done") { showSafety = false }
+                            }
+                        }
+                        .background(Theme.bg.ignoresSafeArea())
+                        .foregroundStyle(Theme.ink)
                 }
             }
             .sheet(item: $diagnosticExport) { export in
@@ -206,7 +248,7 @@ struct SettingsView: View {
                 Label("action.edit", systemImage: "pencil")
             }
             .tint(Theme.accentDark)
-            .accessibilityLabel(Text(verbatim: "\(String(localized: "action.edit"))\(grinder.name)"))
+            .accessibilityLabel(Text(verbatim: "\(L10n.string("action.edit", language: model.appLanguage))\(grinder.name)"))
         }
     }
 }

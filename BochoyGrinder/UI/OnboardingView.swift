@@ -7,10 +7,18 @@ struct OnboardingView: View {
     @Bindable var model: AppModel
     let store: FirstPairingOnboardingStore
 
-    @State private var flow = OnboardingFlowState()
+    @State private var flow: OnboardingFlowState
     @State private var isScanning = true
     @State private var scanSettlingTask: Task<Void, Never>?
     @FocusState private var nameFocused: Bool
+
+    init(model: AppModel, store: FirstPairingOnboardingStore) {
+        self.model = model
+        self.store = store
+        _flow = State(initialValue: OnboardingFlowState(
+            defaultName: L10n.string("onboarding.defaultName", language: model.appLanguage)
+        ))
+    }
 
     var body: some View {
         ScrollView {
@@ -48,8 +56,8 @@ struct OnboardingView: View {
 
                     VStack(alignment: .leading, spacing: 5) {
                         Text(isScanning
-                             ? String(localized: "onboarding.scanning")
-                             : String(localized: "onboarding.found \(model.discoveredGrinders.count)"))
+                             ? "onboarding.scanning"
+                             : "onboarding.found \(model.discoveredGrinders.count)")
                             .font(.system(size: 14, weight: .semibold))
                         Text(isScanning ? "onboarding.scanningHint" : "onboarding.selectHint")
                             .font(.system(size: 12))
@@ -163,7 +171,10 @@ struct OnboardingView: View {
 
     private func deviceButton(_ device: DiscoveredGrinder) -> some View {
         let selected = flow.selectedDeviceID == device.id
-        let signal = String(localized: device.rssi >= -55 ? "onboarding.signal.strong" : "onboarding.signal.good")
+        let signal = L10n.string(
+            device.rssi >= -55 ? "onboarding.signal.strong" : "onboarding.signal.good",
+            language: model.appLanguage
+        )
         return Button {
             flow.select(device)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()

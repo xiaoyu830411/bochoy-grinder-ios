@@ -49,6 +49,7 @@ final class AppModel {
     let container: ModelContainer
     let context: ModelContext
     let controlPreferences: GrinderControlPreferenceStore
+    let languagePreferences: LanguagePreferenceStore
     let transport: any GATTTransport
     private let diagnostics = DiagnosticLog()
     private(set) var coordinator: GrindSessionCoordinator
@@ -66,6 +67,10 @@ final class AppModel {
     var isAppControlDisabled: Bool {
         get { controlPreferences.isAppControlDisabled }
         set { controlPreferences.isAppControlDisabled = newValue }
+    }
+    var appLanguage: AppLanguage {
+        get { languagePreferences.appLanguage }
+        set { languagePreferences.appLanguage = newValue }
     }
     private let nameBox: GrinderNameBox
 
@@ -443,11 +448,13 @@ final class AppModel {
         reconnectDelay: @escaping (Int) -> Duration = { .seconds(ReconnectBackoff.delay(forAttempt: $0)) },
         reconnectWindow: Duration = .seconds(30),
         connectionTimeout: Duration = .seconds(10),
-        controlPreferences: GrinderControlPreferenceStore? = nil
+        controlPreferences: GrinderControlPreferenceStore? = nil,
+        languagePreferences: LanguagePreferenceStore? = nil
     ) {
         self.mode = mode
         let preferences = controlPreferences ?? GrinderControlPreferenceStore.makeDefault()
         self.controlPreferences = preferences
+        self.languagePreferences = languagePreferences ?? LanguagePreferenceStore.makeDefault()
         self.transportFactory = transportFactory
         let isReconnectUITest = CommandLine.arguments.contains("-ui-testing-reconnect")
         self.reconnectDelay = isReconnectUITest ? { _ in .milliseconds(100) } : reconnectDelay
@@ -559,7 +566,7 @@ final class AppModel {
         profile.dose = editState.savedDose
         try? context.save()
         refreshSessionConfig()
-        showToast(String(localized: "toast.saved"))
+        showToast(L10n.string("toast.saved", language: appLanguage))
     }
 
     /// 原型 Toast：底部浮层，2.3 秒自动消失。

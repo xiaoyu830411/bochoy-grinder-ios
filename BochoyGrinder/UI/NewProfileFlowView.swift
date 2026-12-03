@@ -8,6 +8,7 @@ struct NewProfileFlowView: View {
     var onAddGrinder: () -> Void = {}
     @State private var flow: NewProfileFlowState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var appLanguage
 
     init(
         drink: Drink, beans: [Bean], grinders: [Grinder], store: LibraryStore,
@@ -80,7 +81,7 @@ struct NewProfileFlowView: View {
                             .overlay(Image(systemName: "leaf").foregroundStyle(Theme.accent))
                         VStack(alignment: .leading, spacing: 4) {
                             Text(bean.name).font(.system(size: 16, weight: .semibold))
-                            Text(bean.roaster.isEmpty ? String(localized: "beans.noRoaster") : bean.roaster)
+                            Text(bean.roaster.isEmpty ? L10n.string("beans.noRoaster", language: appLanguage) : bean.roaster)
                                 .font(.system(size: 12)).foregroundStyle(Theme.muted)
                         }
                         Spacer()

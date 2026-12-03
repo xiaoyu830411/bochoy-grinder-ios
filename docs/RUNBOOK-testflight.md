@@ -81,7 +81,7 @@ xcodebuild test -project BochoyGrinder.xcodeproj -scheme BochoyGrinder \
   -only-testing:BochoyGrinderUITests
 ```
 
-- 发布配置测试位于 `BochoyGrinderTests/ReleaseConfigurationTests.swift`，覆盖正式 Bundle ID、`0.1 (1)`、出口合规、隐私清单，以及手写 Info.plist 下必须显式保留的 `UILaunchScreen`／`UIApplicationSceneManifest`。App target 使用 `INFOPLIST_FILE` 和 `GENERATE_INFOPLIST_FILE = NO`；不要只添加 `INFOPLIST_FILE` 而继续保持自动生成，否则 Xcode 会忽略手写 plist。
+- 发布配置测试位于 `BochoyGrinderTests/ReleaseConfigurationTests.swift`，覆盖正式 Bundle ID、当前版本与 Build、出口合规、隐私清单，以及手写 Info.plist 下必须显式保留的 `UILaunchScreen`／`UIApplicationSceneManifest`。App target 使用 `INFOPLIST_FILE` 和 `GENERATE_INFOPLIST_FILE = NO`；不要只添加 `INFOPLIST_FILE` 而继续保持自动生成，否则 Xcode 会忽略手写 plist。
 - UI 测试必须完整执行；自动化环境有单次命令时限时按类／用例分批，不得删减范围。
 - XCUITest 必须独占目标模拟器。开始前检查其他项目的 `xcodebuild`／XCTRunner；不得强杀其他会话的进程，先协调独占窗口。失败日志若出现其他 App 的 Bundle ID、App 被切到后台或点击坐标落到其他 App，先将该轮标记为环境无效，不得算作产品回归或通过结果。
 - 校验 `PrivacyInfo.xcprivacy`、`Info.plist`、本地化 JSON 和 `git diff --check`。
@@ -115,10 +115,12 @@ xcrun devicectl device process launch --device <COREDEVICE_ID> \
 验收并保留模拟器 JSONL 日志：
 
 1. 新 App 空数据首次启动、real 模式、无示例饮品／配置；旧 `local.bocai.grinder` 及其数据不变。两者名称和图标相同，不要误开旧包。
-2. 蓝牙权限、首次配对、连接和 `SYS_STATE` 主动读取。
-3. 参数写入／回读、刀盘调整联锁、App 启动／停止和 App 会话建档。
-4. “禁止 App 启停磨豆机”提示、物理运行不自动建档。
-5. 自动连接、约 30 秒断连窗口和人工处理弹窗；未实际执行的项目明确标为未验收。
+2. 首次安全提醒先于首次配对和蓝牙权限；确认前无扫描或蓝牙系统授权，点击确认后才进入配对。既有升级用户缺少当前版本确认记录时同样看一次。
+3. 蓝牙权限、首次配对、连接和 `SYS_STATE` 主动读取。
+4. 参数写入／回读、刀盘调整联锁、App 启动／停止和 App 会话建档。
+5. “禁止 App 启停磨豆机”提示、物理运行不自动建档。
+6. 设置内中英文即时切换与设置中重看安全内容；系统权限弹窗和桌面名称不随 App 内语言设置改变。
+7. 自动连接、约 30 秒断连窗口和人工处理弹窗；未实际执行的项目明确标为未验收。
 
 这只是 iPhone + Mac 模拟器 BLE 验收，不等于真实磨豆机机械验收。若自动签名要求 Xcode 账号，由账号本人在 Xcode Settings → Accounts 完成；不得改用 Admin API Key 创建证书。
 
@@ -182,7 +184,7 @@ asc --profile bochoy-app-manager publish testflight --app <APP_ID> \
   --ipa .build/testflight/export/BochoyGrinder.ipa --upload-only --wait
 ```
 
-检查 IPA：Bundle ID、`0.1 (1)`、图标、`PrivacyInfo.xcprivacy`、`ITSAppUsesNonExemptEncryption = false` 和签名。等待 processing 完成，通过 `asc builds list/info` 取得 `BUILD_ID`；未处理成功不得提交审核。
+检查 IPA：Bundle ID、版本与 Build 必须和 `Info.plist` 一致，并检查图标、`PrivacyInfo.xcprivacy`、`ITSAppUsesNonExemptEncryption = false` 和签名。等待 processing 完成，通过 `asc builds list/info` 取得 `BUILD_ID`；未处理成功不得提交审核。
 
 ## 7. 中文测试资料与英文审核备注
 
@@ -199,9 +201,9 @@ asc --profile bochoy-app-manager builds test-notes create \
   --whats-new @file:.build/testflight/what-to-test.zh-Hans.txt
 ```
 
-What to Test 覆盖：首次配对、参数同步、App 启停与建档、禁止 App 启停、物理运行不建档、自动重连，以及 TestFlight 截图／崩溃反馈。
+What to Test 覆盖：首次安全提醒（确认前无蓝牙权限或扫描）、首次配对、参数同步、App 启停与建档、禁止 App 启停、物理运行不建档、自动重连、设置内中英文切换与安全内容重看，以及 TestFlight 截图／崩溃反馈。
 
-审核备注使用英文：无账号、无服务器、无 demo account；完整功能需要 CRYSTAL 硬件；列出配对→同步→启停步骤；解释 `bluetooth-central` 只用于活跃研磨状态通知，相机照片只留本机。首次不提交视频，Apple 要求时另行取得授权。
+审核备注使用英文：无账号、无服务器、无 demo account；完整功能需要 CRYSTAL 硬件；列出首次 Safe Use 提醒→配对→同步→启停步骤；解释 `bluetooth-central` 只用于活跃研磨状态通知，相机照片只留本机。首次不提交视频，Apple 要求时另行取得授权。
 
 ```bash
 asc --profile bochoy-app-manager testflight review view --app <APP_ID>

@@ -153,7 +153,7 @@ private struct ReconnectPromptView: View {
                                         }
                                     }
                                     .disabled(model.isConnecting(to: grinder.id))
-                                    .accessibilityLabel(Text(verbatim: "\(String(localized: "action.connect"))\(grinder.name)"))
+                                    .accessibilityLabel(Text(verbatim: "\(L10n.string("action.connect", language: model.appLanguage))\(grinder.name)"))
                                 }
                             }
                             .padding(14)

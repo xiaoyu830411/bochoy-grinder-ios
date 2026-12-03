@@ -108,17 +108,17 @@ struct DrinksView: View {
                     )
                 case .new:
                     DrinkFormView(store: store, drink: nil, onDuplicate: {
-                        model.showToast(String(localized: "drinks.name.exists"))
+                        model.showToast(L10n.string("drinks.name.exists", language: model.appLanguage))
                     }) { saved in
                         path = [.detail(saved)]
-                        model.showToast(String(localized: "toast.drink.saved"))
+                        model.showToast(L10n.string("toast.drink.saved", language: model.appLanguage))
                     }
                 case .edit(let drink):
                     DrinkFormView(store: store, drink: drink, onDuplicate: {
-                        model.showToast(String(localized: "drinks.name.exists"))
+                        model.showToast(L10n.string("drinks.name.exists", language: model.appLanguage))
                     }) { saved in
                         path = [.detail(saved)]
-                        model.showToast(String(localized: "toast.drink.updated"))
+                        model.showToast(L10n.string("toast.drink.updated", language: model.appLanguage))
                     }
                 }
             }
@@ -137,7 +137,7 @@ struct DrinksView: View {
                     ) {
                         store.deleteDrink(deleting)
                         model.reselectCurrent()
-                        model.showToast(String(localized: "toast.drink.deleted"))
+                        model.showToast(L10n.string("toast.drink.deleted", language: model.appLanguage))
                     }
                 }
             }
@@ -668,7 +668,7 @@ private struct DrinkDetailView: View {
 
     private func beanSummary(for profile: GrindProfile) -> String {
         let names = profile.beanIds.compactMap { id in beans.first(where: { $0.id == id })?.name }
-        return names.isEmpty ? String(localized: "profiles.unlinked") : profileBeanSummary(names: names)
+        return names.isEmpty ? L10n.string("profiles.unlinked", language: model.appLanguage) : profileBeanSummary(names: names)
     }
 }
 

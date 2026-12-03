@@ -65,7 +65,7 @@ final class OnboardingFlowState {
     private(set) var isPairing = false
     private(set) var showsPairingError = false
 
-    init(defaultName: String = String(localized: "onboarding.defaultName")) {
+    init(defaultName: String) {
         name = defaultName
     }
 

@@ -39,6 +39,40 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
+    func test_safetyReminder_precedesOnboardingAndCanBeAcknowledged() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-in-memory", "-ui-testing-onboarding", "-ui-testing-safety"
+        ]
+        app.launch()
+        let safety = app.descendants(matching: .any)["screen.safety"]
+        let onboarding = app.descendants(matching: .any)["screen.onboarding"]
+        XCTAssertTrue(safety.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["安全使用提醒"].exists)
+        XCTAssertFalse(onboarding.exists)
+
+        app.buttons["safety.acknowledge"].tap()
+
+        XCTAssertTrue(safety.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(onboarding.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["连接磨豆机"].exists)
+    }
+
+    @MainActor
+    func test_settingsSafetyReminder_canBeReviewedWithoutAcknowledgingAgain() {
+        let app = launchApp()
+        app.buttons["nav.settings"].tap()
+        let entry = app.buttons["settings.safety"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 3))
+
+        entry.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["safety.content"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["安全使用提醒"].exists)
+        XCTAssertFalse(app.buttons["safety.acknowledge"].exists)
+    }
+
+    @MainActor
     func test_englishSystemLanguage_usesEnglishAcrossPrimaryScreens() {
         let app = XCUIApplication()
         app.launchArguments = [
@@ -87,6 +121,89 @@ final class PrototypeNavigationUITests: XCTestCase {
             XCTAssertTrue(screenView.waitForExistence(timeout: 3), "底部栏应切换到 \(screen) 页")
             capture(screen)
         }
+    }
+
+    @MainActor
+    func test_settingsLanguage_switchesImmediatelyBetweenChineseAndEnglish() {
+        let app = launchApp()
+        app.buttons["nav.settings"].tap()
+        let picker = app.buttons["settings.language.picker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 3))
+
+        picker.tap()
+        XCTAssertTrue(app.buttons["English"].waitForExistence(timeout: 2))
+        app.buttons["English"].tap()
+        XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 3))
+        app.buttons["nav.drinks"].tap()
+        XCTAssertTrue(app.staticTexts["Which cup today?"].waitForExistence(timeout: 3))
+
+        app.buttons["nav.settings"].tap()
+        picker.tap()
+        XCTAssertTrue(app.buttons["简体中文"].waitForExistence(timeout: 2))
+        app.buttons["简体中文"].tap()
+        XCTAssertTrue(app.staticTexts["设置"].waitForExistence(timeout: 3))
+    }
+
+    @MainActor
+    func test_followSystemAfterSafety_switchingToEnglish_doesNotShowLocalizationKeys() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-in-memory", "-ui-testing-safety", "-ui-testing-multiple-grinders",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh-Hans_CN"
+        ]
+        app.launch()
+        app.buttons["safety.acknowledge"].tap()
+        app.buttons["nav.records"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["screen.records"].waitForExistence(timeout: 3))
+        app.buttons["nav.settings"].tap()
+        app.buttons["settings.language.picker"].tap()
+        app.buttons["English"].tap()
+
+        XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["tab.settings"].exists)
+        app.buttons["nav.drinks"].tap()
+        XCTAssertTrue(app.staticTexts["Which cup today?"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["drinks.title"].exists)
+    }
+
+    @MainActor
+    func test_manualChineseBundlePath_switchingToEnglish_doesNotShowLocalizationKeys() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-in-memory", "-ui-testing-safety", "-ui-testing-multiple-grinders",
+            "-appLanguage.selection", "zhHans",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh-Hans_CN"
+        ]
+        app.launch()
+        app.buttons["safety.acknowledge"].tap()
+        app.buttons["nav.records"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["screen.records"].waitForExistence(timeout: 3))
+        app.buttons["nav.settings"].tap()
+        let picker = app.buttons["settings.language.picker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 3))
+        XCTAssertTrue(picker.label.contains("简体中文"), "对照组必须从手动中文启动")
+        picker.tap()
+        app.buttons["English"].tap()
+
+        XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["tab.settings"].exists)
+        app.buttons["nav.drinks"].tap()
+        XCTAssertTrue(app.staticTexts["Which cup today?"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["drinks.title"].exists)
+    }
+
+    @MainActor
+    func test_settingsLanguage_alsoSwitchesImperativeAccessibilityLabels() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-multiple-grinders"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        app.buttons["settings.language.picker"].tap()
+        app.buttons["English"].tap()
+        app.cells.containing(.staticText, identifier: "吧台磨").firstMatch.swipeLeft()
+
+        XCTAssertTrue(app.buttons["Edit吧台磨"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["编辑吧台磨"].exists)
     }
 
     @MainActor

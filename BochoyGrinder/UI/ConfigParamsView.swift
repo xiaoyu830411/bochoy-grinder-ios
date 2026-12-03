@@ -300,6 +300,7 @@ private struct BeanPickerSheet: View {
     let availableBeans: [Bean]
     let onSelect: (Bean) -> Void
     let onDone: () -> Void
+    @Environment(\.appLanguage) private var appLanguage
 
     var body: some View {
         NavigationStack {
@@ -309,7 +310,7 @@ private struct BeanPickerSheet: View {
                         Image(systemName: "leaf").foregroundStyle(Theme.accentDark)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(bean.name).font(.system(size: 16, weight: .semibold))
-                            Text(bean.roaster.isEmpty ? String(localized: "beans.noRoaster") : bean.roaster)
+                            Text(bean.roaster.isEmpty ? L10n.string("beans.noRoaster", language: appLanguage) : bean.roaster)
                                 .font(.system(size: 13))
                                 .foregroundStyle(Theme.muted)
                         }

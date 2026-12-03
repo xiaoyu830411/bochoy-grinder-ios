@@ -8,6 +8,7 @@ struct RecordDetailView: View {
     @Query private var allRecords: [GrindRecord]
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var appLanguage
     @State private var confirmingDelete = false
 
     var body: some View {
@@ -35,7 +36,7 @@ struct RecordDetailView: View {
                                 SoftBadge(titleKey: "record.current")
                             }
                         }
-                        Text(record.drinkName ?? String(localized: "record.reconcile"))
+                        Text(record.drinkName ?? L10n.string("record.reconcile", language: appLanguage))
                             .font(.system(size: 28, weight: .bold))
                         if !record.bagNames.isEmpty {
                             Text(record.bagNames.joined(separator: " · "))

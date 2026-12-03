@@ -49,8 +49,8 @@ struct BeansView: View {
                     onEdit: { managing = nil; editing = bean },
                     onFinish: {
                         store.toggleFinished(bean)
-                        model.showToast(String(localized: bean.isFinished
-                            ? "toast.bean.finished" : "toast.bean.reactivated"))
+                        model.showToast(L10n.string(bean.isFinished
+                            ? "toast.bean.finished" : "toast.bean.reactivated", language: model.appLanguage))
                         managing = nil
                     },
                     onFavorite: { store.toggleFavorite(bean) },
@@ -141,7 +141,7 @@ struct BeansView: View {
             }
             .sheet(isPresented: Bindable(form).isPresented, onDismiss: {
                 if showSavedToast {
-                    model.showToast(String(localized: "toast.bean.saved"))
+                    model.showToast(L10n.string("toast.bean.saved", language: model.appLanguage))
                     showSavedToast = false
                 }
             }) {
@@ -308,6 +308,7 @@ private struct BagCard: View {
     let bean: Bean
     let profileCount: Int
     let artAspectRatio: CGFloat
+    @Environment(\.appLanguage) private var appLanguage
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -336,7 +337,7 @@ private struct BagCard: View {
                 Text(bean.name)
                     .font(.system(size: 16, weight: .bold))
                     .lineLimit(2)
-                Text(bean.roaster.isEmpty ? String(localized: "beans.noRoaster") : bean.roaster)
+                Text(bean.roaster.isEmpty ? L10n.string("beans.noRoaster", language: appLanguage) : bean.roaster)
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
@@ -383,7 +384,7 @@ private struct BeanDetailView: View {
     private var available: [GrindProfile] { profiles.filter { !$0.beanIds.contains(bean.id) } }
 
     private func drinkName(for profile: GrindProfile) -> String {
-        drinks.first { $0.id == profile.drinkId }?.name ?? String(localized: "drinks.unnamed")
+        drinks.first { $0.id == profile.drinkId }?.name ?? L10n.string("drinks.unnamed", language: model.appLanguage)
     }
 
     var body: some View {
@@ -494,6 +495,7 @@ private struct BeanRatingView: View {
     let bean: Bean
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var appLanguage
     @State private var rating: BeanRatingState
 
     init(bean: Bean) {
@@ -509,7 +511,7 @@ private struct BeanRatingView: View {
                 VStack(alignment: .leading, spacing: 26) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(bean.name).font(.system(size: 26, weight: .bold))
-                        Text(bean.roaster.isEmpty ? String(localized: "beans.noRoaster") : bean.roaster)
+                        Text(bean.roaster.isEmpty ? L10n.string("beans.noRoaster", language: appLanguage) : bean.roaster)
                             .font(.system(size: 14))
                             .foregroundStyle(Theme.muted)
                     }
@@ -601,6 +603,7 @@ private struct ProfileLinkPicker: View {
     let drinks: [Drink]
     let onSelect: (GrindProfile) -> Void
     let onDone: () -> Void
+    @Environment(\.appLanguage) private var appLanguage
 
     var body: some View {
         NavigationStack {
@@ -609,7 +612,7 @@ private struct ProfileLinkPicker: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             let drinkName = drinks.first { $0.id == profile.drinkId }?.name
-                                ?? String(localized: "drinks.unnamed")
+                                ?? L10n.string("drinks.unnamed", language: appLanguage)
                             Text(verbatim: "\(drinkName)：\(profile.name)")
                                 .font(.system(size: 16, weight: .semibold))
                             Text(verbatim: "\(profile.grind) · \(profile.motor) · \(profile.feed)")

@@ -5,6 +5,7 @@ import SwiftData
 struct RecordsView: View {
 
     @Binding var openedRecord: GrindRecord?
+    @Environment(\.appLanguage) private var appLanguage
     @Query(sort: \GrindRecord.startedAt, order: .reverse)
     private var records: [GrindRecord]
     @State private var showReconcile = false
@@ -29,12 +30,12 @@ struct RecordsView: View {
 
                 HStack(spacing: 4) {
                     RecordFilterButton(
-                        title: String(localized: "records.filter.all"),
+                        title: L10n.string("records.filter.all", language: appLanguage),
                         count: records.count,
                         isSelected: filter == .all
                     ) { filter = .all }
                     RecordFilterButton(
-                        title: String(localized: "record.pending"),
+                        title: L10n.string("record.pending", language: appLanguage),
                         count: records.filter(\.pending).count,
                         isSelected: filter == .pending
                     ) { filter = .pending }
@@ -108,6 +109,7 @@ private struct RecordFilterButton: View {
 private struct RecordCard: View {
     let record: GrindRecord
     let isCurrent: Bool
+    @Environment(\.appLanguage) private var appLanguage
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -124,7 +126,7 @@ private struct RecordCard: View {
             }
             .frame(minHeight: 24)
 
-            Text(record.drinkName ?? String(localized: "record.reconcile"))
+            Text(record.drinkName ?? L10n.string("record.reconcile", language: appLanguage))
                 .font(.system(size: 19, weight: .semibold))
                 .padding(.top, 9)
             Text(subtitle)
@@ -171,7 +173,7 @@ private struct RecordCard: View {
         var parts: [String] = []
         if let configName = record.configName { parts.append(configName) }
         parts.append(contentsOf: record.bagNames)
-        if record.manuallyStopped { parts.append(String(localized: "record.manualStop")) }
+        if record.manuallyStopped { parts.append(L10n.string("record.manualStop", language: appLanguage)) }
         return parts.joined(separator: " · ")
     }
 }

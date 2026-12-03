@@ -37,6 +37,22 @@ final class ScaffoldSmokeTests: XCTestCase {
         XCTAssertEqual(missing, [])
     }
 
+    func test_imperativeLocalization_usesSelectedLanguageEverywhere() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let sourceRoot = root.appendingPathComponent("BochoyGrinder")
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: sourceRoot, includingPropertiesForKeys: nil))
+        var offendingFiles: Set<String> = []
+        for case let file as URL in files where file.pathExtension == "swift" {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            if source.contains("String(localized:") {
+                offendingFiles.insert(file.lastPathComponent)
+            }
+        }
+
+        XCTAssertEqual(offendingFiles, [], "命令式文案必须显式使用当前 App 语言")
+    }
+
     func test_parameterRows_useMonospacedDigitsForStableAlignment() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent()
