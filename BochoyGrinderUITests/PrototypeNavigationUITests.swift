@@ -1740,6 +1740,16 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
+    func test_beanBagPlaceholder_doesNotShowTopFold() {
+        let app = launchApp()
+        createBean(name: "瑰夏", in: app)
+        let photo = app.descendants(matching: .any)["bean.photo"].firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 3))
+
+        XCTAssertFalse(app.descendants(matching: .any)["bean.bag.fold"].exists)
+    }
+
+    @MainActor
     func test_beanPhotoInput_offersCameraAndPhotoLibrary() {
         let app = launchApp()
         app.buttons["nav.beans"].tap()
@@ -1774,7 +1784,23 @@ final class PrototypeNavigationUITests: XCTestCase {
         app.buttons["关联研磨配置"].tap()
         app.buttons.containing(.staticText, identifier: "拿铁：拿铁标准").firstMatch.tap()
 
-        XCTAssertTrue(app.staticTexts["拿铁：拿铁标准"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["拿铁标准"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["拿铁"].exists)
+        XCTAssertFalse(app.staticTexts["拿铁：拿铁标准"].exists)
+    }
+
+    @MainActor
+    func test_beanDetail_linkedProfileUsesDrinkStyleCard() {
+        let app = launchApp()
+        createBean(name: "瑰夏", in: app)
+        app.buttons.containing(.staticText, identifier: "瑰夏").firstMatch.tap()
+        app.buttons["关联研磨配置"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁：拿铁标准").firstMatch.tap()
+
+        let card = app.buttons.containing(.staticText, identifier: "拿铁标准").firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 2))
+        XCTAssertGreaterThanOrEqual(card.frame.height, 120)
+        XCTAssertTrue(app.descendants(matching: .any)["profile.disclosure"].exists)
     }
 
     @MainActor
@@ -1786,6 +1812,32 @@ final class PrototypeNavigationUITests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts["还没有关联配置"].waitForExistence(timeout: 2))
         XCTAssertTrue(app.staticTexts["从已有研磨配置中选择，不能在这里新建配置。"].exists)
+    }
+
+    @MainActor
+    func test_beanDetail_emptyProfiles_areCenteredInAvailableList() {
+        let app = launchApp()
+        createBean(name: "瑰夏", in: app)
+        app.buttons.containing(.staticText, identifier: "瑰夏").firstMatch.tap()
+
+        let title = app.staticTexts["还没有关联配置"]
+        let list = app.collectionViews.firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 2))
+        XCTAssertTrue(list.waitForExistence(timeout: 2))
+        XCTAssertEqual(title.frame.midY, list.frame.midY, accuracy: 80)
+    }
+
+    @MainActor
+    func test_beanDetail_linkProfileButton_usesDrinkAddActionGeometry() {
+        let app = launchApp()
+        createBean(name: "瑰夏", in: app)
+        app.buttons.containing(.staticText, identifier: "瑰夏").firstMatch.tap()
+
+        let button = app.buttons["关联研磨配置"]
+        let label = app.staticTexts["关联研磨配置"]
+        XCTAssertTrue(button.waitForExistence(timeout: 2))
+        XCTAssertEqual(button.frame.height, 83, accuracy: 1)
+        XCTAssertEqual(label.frame.midX, button.frame.midX, accuracy: 1)
     }
 
     @MainActor
@@ -1816,7 +1868,7 @@ final class PrototypeNavigationUITests: XCTestCase {
 
         app.buttons.containing(.staticText, identifier: "拿铁：拿铁标准").firstMatch.tap()
 
-        XCTAssertTrue(app.staticTexts["拿铁：拿铁标准"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["拿铁标准"].waitForExistence(timeout: 2))
         XCTAssertFalse(app.buttons["完成"].exists)
     }
 
@@ -1828,7 +1880,7 @@ final class PrototypeNavigationUITests: XCTestCase {
         app.buttons["关联研磨配置"].tap()
         app.buttons.containing(.staticText, identifier: "拿铁：拿铁标准").firstMatch.tap()
 
-        app.staticTexts["拿铁：拿铁标准"].tap()
+        app.staticTexts["拿铁标准"].tap()
 
         XCTAssertTrue(app.staticTexts["研磨参数"].waitForExistence(timeout: 2))
     }

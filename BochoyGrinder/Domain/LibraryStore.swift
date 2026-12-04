@@ -6,15 +6,18 @@ struct LibraryStore {
 
     let context: ModelContext
 
-    /// 列表色标循环（原型 bagColors）。
-    static let beanPalette = ["#5b8def", "#79a8f5", "#3f6fc4", "#8fbaf0", "#547bb8"]
+    /// 新增豆子的随机色板；已保存的颜色不做迁移。
+    static let beanPalette = ["#4a6fa5", "#a6533f", "#687a2f", "#835a96", "#337b77", "#9a6b1f", "#b5526b"]
+
+    static func randomBeanColor() -> String {
+        beanPalette.randomElement() ?? "#4a6fa5"
+    }
 
     // MARK: - 豆子
 
     @discardableResult
-    func addBean(name: String, roaster: String) -> Bean {
-        let count = (try? context.fetchCount(FetchDescriptor<Bean>())) ?? 0
-        let bean = Bean(name: name, roaster: roaster, color: Self.beanPalette[count % Self.beanPalette.count])
+    func addBean(name: String, roaster: String, color: String? = nil) -> Bean {
+        let bean = Bean(name: name, roaster: roaster, color: color ?? Self.randomBeanColor())
         context.insert(bean)
         try? context.save()
         return bean

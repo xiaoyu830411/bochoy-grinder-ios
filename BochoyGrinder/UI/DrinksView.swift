@@ -524,6 +524,36 @@ func profileBeanSummary(names: [String]) -> String {
     names.joined(separator: "、")
 }
 
+/// 饮品与豆子详情共用的配置卡片；关联信息和滑动操作由各自页面决定。
+struct GrindProfileCard: View {
+    let title: String
+    let subtitle: String
+    let profile: GrindProfile
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 7) {
+                Text(title).font(.system(size: 17, weight: .semibold))
+                Text(subtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.muted)
+                Text(verbatim: "\(profile.grind) · \(profile.motor) · \(profile.feed)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.muted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 17))
+                .foregroundStyle(Theme.muted)
+                .accessibilityIdentifier("profile.disclosure")
+        }
+        .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
+        .padding(16)
+        .cardStyle()
+        .contentShape(Rectangle())
+    }
+}
+
 /// 配置卡片列表：点卡片直接进入参数页；底部新建配置。
 private struct DrinkDetailView: View {
 
@@ -577,26 +607,11 @@ private struct DrinkDetailView: View {
                         model.selectProfile(profile, drink: drink)
                         selectedProfile = profile
                     } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 7) {
-                                Text(profile.name).font(.system(size: 17, weight: .semibold))
-                                Text(beanSummary(for: profile))
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(Theme.muted)
-                                Text(verbatim: "\(profile.grind) · \(profile.motor) · \(profile.feed)")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(Theme.muted)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 17))
-                                .foregroundStyle(Theme.muted)
-                                .accessibilityIdentifier("profile.disclosure")
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
-                        .padding(16)
-                        .cardStyle()
-                        .contentShape(Rectangle())
+                        GrindProfileCard(
+                            title: profile.name,
+                            subtitle: beanSummary(for: profile),
+                            profile: profile
+                        )
                     }
                     .buttonStyle(.plain)
                     .listRowBackground(Theme.bg)

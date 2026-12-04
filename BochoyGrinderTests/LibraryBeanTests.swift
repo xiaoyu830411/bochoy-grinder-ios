@@ -3,7 +3,7 @@ import SwiftData
 import UIKit
 @testable import BochoyGrinder
 
-/// M2b 豆子：资料保存、色标循环、已喝完沉底、喜欢标记、删除时清理配置关联。
+/// M2b 豆子：资料保存、随机色标、已喝完沉底、喜欢标记、删除时清理配置关联。
 final class LibraryBeanTests: XCTestCase {
 
     private var container: ModelContainer!
@@ -83,14 +83,13 @@ final class LibraryBeanTests: XCTestCase {
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<Bean>()), 1)
     }
 
-    func test_addBean_assignsCyclingColors() {
-        let palette = ["#5b8def", "#79a8f5", "#3f6fc4", "#8fbaf0", "#547bb8"]
-        var beans: [Bean] = []
-        for i in 0..<6 {
-            beans.append(store.addBean(name: "豆\(i)", roaster: ""))
-        }
-        for (i, bean) in beans.enumerated() {
-            XCTAssertEqual(bean.color, palette[i % palette.count], "第 \(i) 款豆色标")
+    func test_addBean_assignsColorFromRandomPalette() {
+        let palette = ["#4a6fa5", "#a6533f", "#687a2f", "#835a96", "#337b77", "#9a6b1f", "#b5526b"]
+
+        for i in 0..<20 {
+            let bean = store.addBean(name: "豆\(i)", roaster: "")
+            XCTAssertTrue(palette.contains(bean.color))
+            XCTAssertNotEqual(bean.color, "#000000")
         }
     }
 

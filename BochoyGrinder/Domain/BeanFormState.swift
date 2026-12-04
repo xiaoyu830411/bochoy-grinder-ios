@@ -1,14 +1,21 @@
 import Foundation
 
-/// M2c 豆子新建表单状态：保存即落库、清空草稿并关闭表单。
+/// M2c 豆子新建表单状态：新增时选色，保存即落库；结束后为下一次新增重置草稿和颜色。
 @MainActor
 @Observable
 final class BeanFormState {
 
+    private let colorProvider: () -> String
+    var draftColor: String
     var draftName = ""
     var draftRoaster = ""
     var draftPhotoData: Data?
     var isPresented = false
+
+    init(colorProvider: @escaping () -> String = { LibraryStore.randomBeanColor() }) {
+        self.colorProvider = colorProvider
+        draftColor = colorProvider()
+    }
 
     var canSave: Bool {
         !draftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -22,7 +29,8 @@ final class BeanFormState {
         guard canSave else { return nil }
         let bean = store.addBean(
             name: draftName.trimmingCharacters(in: .whitespacesAndNewlines),
-            roaster: draftRoaster.trimmingCharacters(in: .whitespacesAndNewlines)
+            roaster: draftRoaster.trimmingCharacters(in: .whitespacesAndNewlines),
+            color: draftColor
         )
         if let draftPhotoData {
             store.updateBeanPhoto(bean, data: draftPhotoData, in: photoDirectory)
@@ -30,6 +38,7 @@ final class BeanFormState {
         draftName = ""
         draftRoaster = ""
         draftPhotoData = nil
+        draftColor = colorProvider()
         isPresented = false
         return bean
     }
@@ -39,5 +48,6 @@ final class BeanFormState {
         draftName = ""
         draftRoaster = ""
         draftPhotoData = nil
+        draftColor = colorProvider()
     }
 }

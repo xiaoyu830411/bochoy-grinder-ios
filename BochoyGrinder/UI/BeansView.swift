@@ -254,11 +254,7 @@ private struct BeanBagArt: View {
                 .clipped()
         } else {
             VStack(spacing: 0) {
-                Rectangle()
-                    .fill(.black.opacity(0.16))
-                    .frame(height: 9)
-                    .padding(.horizontal, 8)
-                    .padding(.top, 8)
+                Spacer().frame(height: 17)
                 Spacer()
                 VStack(spacing: 5) {
                     Text("COFFEE")
@@ -419,23 +415,16 @@ private struct BeanDetailView: View {
                         model.selectProfile(profile, drink: drink)
                         openingProfile = profile
                     } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(verbatim: "\(drinkName(for: profile))：\(profile.name)")
-                                    .font(.system(size: 16, weight: .semibold))
-                                Text(verbatim: "\(profile.grind) · \(profile.motor) · \(profile.feed)")
-                                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(Theme.muted)
-                        }
-                        .padding(15)
-                        .cardStyle()
+                        GrindProfileCard(
+                            title: profile.name,
+                            subtitle: drinkName(for: profile),
+                            profile: profile
+                        )
                     }
                     .buttonStyle(.plain)
                     .listRowBackground(Theme.bg)
                     .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 5, leading: 22, bottom: 5, trailing: 22))
+                    .listRowInsets(EdgeInsets(top: 6, leading: 22, bottom: 6, trailing: 22))
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) { unlinking = profile } label: {
                             Label("action.unlink", systemImage: "link.badge.plus")
@@ -443,28 +432,29 @@ private struct BeanDetailView: View {
                     }
                 }
 
+                Button { showLinkPicker = true } label: {
+                    Label("beans.linkProfile", systemImage: "plus")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.accentDark)
+                        .frame(maxWidth: .infinity, minHeight: 66, alignment: .center)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(Theme.bg)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 11, leading: 22, bottom: 6, trailing: 22))
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .overlay {
                 if linked.isEmpty {
                     PrototypeEmptyState(
                         icon: "cup.and.saucer",
                         titleKey: "beans.noProfiles.title",
                         messageKey: "beans.noProfiles"
                     )
-                    .listRowBackground(Theme.bg)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 30, leading: 22, bottom: 12, trailing: 22))
                 }
-
-                Button { showLinkPicker = true } label: {
-                    Label("beans.linkProfile", systemImage: "plus")
-                        .foregroundStyle(Theme.accentDark)
-                        .frame(minHeight: 52)
-                }
-                .listRowBackground(Theme.bg)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 5, leading: 22, bottom: 5, trailing: 22))
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
         }
         .background(Theme.bg.ignoresSafeArea())
         .foregroundStyle(Theme.ink)

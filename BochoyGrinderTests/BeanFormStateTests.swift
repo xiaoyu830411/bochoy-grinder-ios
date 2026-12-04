@@ -20,6 +20,42 @@ final class BeanFormStateTests: XCTestCase {
         form = BeanFormState()
     }
 
+    func test_newForm_usesColorSelectedAtCreation() {
+        let form = BeanFormState(colorProvider: { "#123456" })
+
+        XCTAssertEqual(form.draftColor, "#123456")
+    }
+
+    func test_save_persistsSelectedDraftColor() throws {
+        form.draftName = "瑰夏"
+        form.draftColor = "#123456"
+
+        let bean = try XCTUnwrap(form.save(using: store))
+
+        XCTAssertEqual(bean.color, "#123456")
+    }
+
+    func test_dismiss_selectsFreshColorForNextNewBean() {
+        var colors = ["#4a6fa5", "#a6533f"].makeIterator()
+        let form = BeanFormState(colorProvider: { colors.next()! })
+        XCTAssertEqual(form.draftColor, "#4a6fa5")
+
+        form.dismiss()
+
+        XCTAssertEqual(form.draftColor, "#a6533f")
+    }
+
+    func test_save_selectsFreshColorForNextNewBean() {
+        var colors = ["#4a6fa5", "#a6533f"].makeIterator()
+        let form = BeanFormState(colorProvider: { colors.next()! })
+        form.draftName = "瑰夏"
+        XCTAssertEqual(form.draftColor, "#4a6fa5")
+
+        _ = form.save(using: store)
+
+        XCTAssertEqual(form.draftColor, "#a6533f")
+    }
+
     func test_blankName_cannotSave() {
         form.draftName = ""
         XCTAssertFalse(form.canSave)
