@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 
 /// 会话页（真实 grinding 状态起点 + 墙钟正计时 + 饮品上下文 + 参数三栏 + 滑动停止）。
-/// 收到真实停止状态后结束；手动停止只发送命令并等待设备状态，建档并带标记。
+/// 收到真实停止状态后结束；手动停止只发送命令并等待设备状态，记录开启时建档并带标记。
 struct SessionView: View {
 
     let model: AppModel
@@ -15,6 +15,15 @@ struct SessionView: View {
             .joined(separator: " · ")
     }
 
+    private var run: MultiStepRunState? { model.coordinator.multiStepRun }
+
+    private var canStopFromApp: Bool {
+        if let run {
+            return run.activeOrigin == .appInitiated && !model.coordinator.isAppControlDisabled
+        }
+        return true
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -25,6 +34,18 @@ struct SessionView: View {
                 Text("state.grinding")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Theme.warm)
+            }
+
+            if let run {
+                Text("multi.stepProgress \(run.currentStepIndex + 1) \(run.plan.steps.count)")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.accentDark)
+                    .padding(.top, 12)
+                    .accessibilityIdentifier("multi.stepProgress")
+                Label("multi.doNotQuit", systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.warm)
+                    .padding(.top, 4)
             }
 
             TimelineView(.periodic(from: startedAt, by: 1)) { context in
@@ -75,26 +96,35 @@ struct SessionView: View {
             Spacer()
 
             VStack(spacing: 10) {
-                SlideActionControl(
-                    tint: Theme.danger,
-                    progressTint: Theme.danger.opacity(0.18),
-                    title: "action.slideToStop",
-                    accessibilityLabel: "action.stop",
-                    icon: "stop",
-                    identifier: "slide.stop"
-                ) {
-                    Task { try? await model.coordinator.stop() }
-                }
-                Text("session.stop.message")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.muted)
-                    .multilineTextAlignment(.center)
-                if voiceOverEnabled || CommandLine.arguments.contains("-ui-testing-accessibility") {
-                    Button("action.stop") {
+                if canStopFromApp {
+                    SlideActionControl(
+                        tint: Theme.danger,
+                        progressTint: Theme.danger.opacity(0.18),
+                        title: "action.slideToStop",
+                        accessibilityLabel: "action.stop",
+                        icon: "stop",
+                        identifier: "slide.stop"
+                    ) {
                         Task { try? await model.coordinator.stop() }
                     }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .accessibilityIdentifier("slide.stop.accessible")
+                    Text(run == nil ? "session.stop.message" : "multi.stop.message")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.muted)
+                        .multilineTextAlignment(.center)
+                    if voiceOverEnabled || CommandLine.arguments.contains("-ui-testing-accessibility") {
+                        Button("action.stop") {
+                            Task { try? await model.coordinator.stop() }
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .accessibilityIdentifier("slide.stop.accessible")
+                    }
+                } else {
+                    Label("multi.physicalStop", systemImage: "hand.tap")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.muted)
+                        .multilineTextAlignment(.center)
+                        .padding(.bottom, 20)
+                        .accessibilityIdentifier("multi.physicalStop")
                 }
             }
             .padding(.horizontal, 24)
@@ -102,6 +132,49 @@ struct SessionView: View {
         }
         .background(Theme.bg.ignoresSafeArea())
         .foregroundStyle(Theme.ink)
+    }
+}
+
+struct SessionCompletionView: View {
+    var run: MultiStepRunState? = nil
+    let onBack: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button(action: onBack) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 20, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("action.back"))
+                .accessibilityIdentifier("session.completed.back")
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+
+            Spacer()
+            if let run, case .finished(let status) = run.transition {
+                Text(status == .incomplete ? "record.incomplete" : "session.completed")
+                    .font(.system(size: 28, weight: .bold))
+                Text("record.executedSteps \(run.outcomes.count) \(run.plan.steps.count)")
+                    .font(.system(size: 15))
+                    .foregroundStyle(Theme.muted)
+                    .padding(.top, 12)
+                    .accessibilityIdentifier("multi.completed.progress")
+            } else {
+                Text("session.completed")
+                    .font(.system(size: 28, weight: .bold))
+            }
+            Spacer()
+        }
+        .background(Theme.bg.ignoresSafeArea())
+        .foregroundStyle(Theme.ink)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("session.completed")
     }
 }
 

@@ -35,6 +35,14 @@ struct RootTabView: View {
         pairedGrinders.filter { !model.isConnected(to: $0.id) }
     }
 
+    private var showsSessionCover: Bool {
+        if model.coordinator.multiStepRun?.hasStarted == true { return true }
+        switch model.coordinator.phase {
+        case .grinding, .completedWithoutRecord: return true
+        default: return false
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Group {
@@ -45,7 +53,10 @@ struct RootTabView: View {
                     onAddGrinder: { tab = .settings }
                 )
                 case .beans: BeansView(model: model)
-                case .records: RecordsView(openedRecord: $openedRecord)
+                case .records: RecordsView(
+                    isRecordingEnabled: model.controlPreferences.isRecordingEnabled,
+                    openedRecord: $openedRecord
+                )
                 case .settings: SettingsView(model: model)
                 }
             }
@@ -72,16 +83,27 @@ struct RootTabView: View {
         .preferredColorScheme(.dark)
         .tint(Theme.accentDark)
         .fullScreenCover(isPresented: Binding(
-            get: {
-                if case .grinding = model.coordinator.phase { return true }
-                return false
-            },
+            get: { showsSessionCover },
             set: { _ in }
         )) {
-            if case .grinding(let startedAt) = model.coordinator.phase {
-                SessionView(model: model, startedAt: startedAt)
+            if let run = model.coordinator.multiStepRun, run.hasStarted {
+                switch model.coordinator.phase {
+                case .grinding(let startedAt):
+                    SessionView(model: model, startedAt: startedAt)
+                case .completedWithoutRecord:
+                    SessionCompletionView(run: run, onBack: model.coordinator.dismissCompletedSession)
+                default:
+                    MultiStepRunView(model: model)
+                }
             } else {
-                EmptyView()
+                switch model.coordinator.phase {
+                case .grinding(let startedAt):
+                    SessionView(model: model, startedAt: startedAt)
+                case .completedWithoutRecord:
+                    SessionCompletionView(onBack: model.coordinator.dismissCompletedSession)
+                default:
+                    EmptyView()
+                }
             }
         }
         .fullScreenCover(isPresented: Binding(

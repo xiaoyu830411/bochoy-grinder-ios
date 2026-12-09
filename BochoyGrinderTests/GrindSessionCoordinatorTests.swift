@@ -935,4 +935,114 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         XCTAssertNil(sut.completedRecord)
         XCTAssertFalse(sut.showsQuickCapture)
     }
+
+    func test_completionWithRecordingDisabledAtStart_doesNotCreateRecord() async throws {
+        let suiteName = "GrindSessionCoordinatorTests.Recording.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let preferences = GrinderControlPreferenceStore(defaults: defaults)
+        preferences.isRecordingEnabled = false
+        let (sut, fake, context) = try makeSUT(controlPreferences: preferences)
+        try await beginAppGrinding(sut, fake: fake)
+
+        try await finishGrinding(fake)
+
+        XCTAssertTrue(try context.fetch(FetchDescriptor<GrindRecord>()).isEmpty)
+    }
+
+    func test_completionWithRecordingDisabledAtStart_doesNotShowQuickCapture() async throws {
+        let suiteName = "GrindSessionCoordinatorTests.Recording.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let preferences = GrinderControlPreferenceStore(defaults: defaults)
+        preferences.isRecordingEnabled = false
+        let (sut, fake, _) = try makeSUT(controlPreferences: preferences)
+        try await beginAppGrinding(sut, fake: fake)
+
+        try await finishGrinding(fake)
+
+        XCTAssertFalse(sut.showsQuickCapture)
+    }
+
+    func test_completionWithRecordingDisabledAtStart_staysOnCompletedPage() async throws {
+        let suiteName = "GrindSessionCoordinatorTests.Recording.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let preferences = GrinderControlPreferenceStore(defaults: defaults)
+        preferences.isRecordingEnabled = false
+        let (sut, fake, _) = try makeSUT(controlPreferences: preferences)
+        try await beginAppGrinding(sut, fake: fake)
+
+        try await finishGrinding(fake)
+
+        XCTAssertEqual(sut.phase, .completedWithoutRecord)
+    }
+
+    func test_dismissingCompletedSessionWithoutRecord_returnsToIdle() async throws {
+        let suiteName = "GrindSessionCoordinatorTests.Recording.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let preferences = GrinderControlPreferenceStore(defaults: defaults)
+        preferences.isRecordingEnabled = false
+        let (sut, fake, _) = try makeSUT(controlPreferences: preferences)
+        try await beginAppGrinding(sut, fake: fake)
+        try await finishGrinding(fake)
+        guard case .completedWithoutRecord = sut.phase else {
+            return XCTFail("测试前置条件：关闭记录后应停留结束页")
+        }
+
+        sut.dismissCompletedSession()
+
+        XCTAssertEqual(sut.phase, .idle)
+    }
+
+    func test_disablingRecordingDuringGrinding_doesNotChangeCurrentSessionRecord() async throws {
+        let suiteName = "GrindSessionCoordinatorTests.Recording.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let preferences = GrinderControlPreferenceStore(defaults: defaults)
+        let (sut, fake, context) = try makeSUT(controlPreferences: preferences)
+        try await beginAppGrinding(sut, fake: fake)
+        preferences.isRecordingEnabled = false
+
+        try await finishGrinding(fake)
+
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<GrindRecord>()), 1)
+    }
+
+    func test_enablingRecordingDuringGrinding_doesNotCreateCurrentSessionRecord() async throws {
+        let suiteName = "GrindSessionCoordinatorTests.Recording.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let preferences = GrinderControlPreferenceStore(defaults: defaults)
+        preferences.isRecordingEnabled = false
+        let (sut, fake, context) = try makeSUT(controlPreferences: preferences)
+        try await beginAppGrinding(sut, fake: fake)
+        preferences.isRecordingEnabled = true
+
+        try await finishGrinding(fake)
+
+        XCTAssertTrue(try context.fetch(FetchDescriptor<GrindRecord>()).isEmpty)
+    }
+
+    private func beginAppGrinding(
+        _ sut: GrindSessionCoordinator, fake: FakeTransport
+    ) async throws {
+        try await sut.connect()
+        await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sut.send(params)
+        try await completeParameterAdjustment(fake)
+        await sut.start()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        guard case .grinding = sut.phase else {
+            XCTFail("测试前置条件：真实 grinding 后应显示研磨中")
+            return
+        }
+    }
+
+    private func finishGrinding(_ fake: FakeTransport) async throws {
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+    }
 }

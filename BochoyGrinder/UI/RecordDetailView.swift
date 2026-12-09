@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import GrinderBLE
 
 /// 记录详情（原型自定义页）：只读快照、可编辑现场数据、评分与保存/删除。
 struct RecordDetailView: View {
@@ -32,6 +33,12 @@ struct RecordDetailView: View {
                                 .font(.system(size: 13))
                                 .foregroundStyle(Theme.muted)
                             Spacer()
+                            if record.plannedStepCount > 1 {
+                                SoftBadge(
+                                    titleKey: record.runStatus == .incomplete ? "record.incomplete" : "record.complete",
+                                    warm: record.runStatus == .incomplete
+                                )
+                            }
                             if RecordCurrency.currentIDs(in: allRecords).contains(record.id) {
                                 SoftBadge(titleKey: "record.current")
                             }
@@ -45,6 +52,12 @@ struct RecordDetailView: View {
                         Text([record.configName, record.grinderName].compactMap { $0 }.joined(separator: " · "))
                             .font(.system(size: 13))
                             .foregroundStyle(Theme.muted)
+                        if record.plannedStepCount > 1 {
+                            Text("record.executedSteps \(record.stepSnapshots.count) \(record.plannedStepCount)")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(record.runStatus == .incomplete ? Theme.warm : Theme.muted)
+                                .accessibilityIdentifier("record.multiStepProgress")
+                        }
                         if record.manuallyStopped {
                             Label("record.manualStop", systemImage: "hand.raised")
                                 .font(.system(size: 12))
@@ -52,7 +65,9 @@ struct RecordDetailView: View {
                         }
                     }
 
-                    if let grind = record.grind, let motor = record.motor, let feed = record.feed {
+                    if record.plannedStepCount > 1 {
+                        RecordRunStepsView(record: record)
+                    } else if let grind = record.grind, let motor = record.motor, let feed = record.feed {
                         VStack(spacing: 0) {
                             HStack(spacing: 0) {
                                 SnapshotParam(id: "record.grind.value", title: "params.grind", value: "\(grind)")
@@ -150,6 +165,82 @@ struct RecordDetailView: View {
             ) {
                 LibraryStore(context: context).deleteRecord(record)
                 dismiss()
+            }
+        }
+    }
+}
+
+enum RecordStepDosePresentation {
+    static func text(for dose: StepDose?) -> String? {
+        guard let dose else { return nil }
+        guard let grams = dose.grams else { return "—" }
+        return "\(String(format: "%g", grams)) g"
+    }
+}
+
+private struct RecordRunStepsView: View {
+    let record: GrindRecord
+
+    var body: some View {
+        VStack(spacing: 12) {
+            ForEach(Array(record.stepSnapshots.enumerated()), id: \.offset) { index, snapshot in
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text("params.step \(index + 1)")
+                            .font(.system(size: 16, weight: .semibold))
+                        Spacer()
+                        Text(snapshot.originRaw == SessionOrigin.physicalButton.rawValue
+                             ? "record.origin.physical" : "record.origin.app")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.muted)
+                    }
+                    HStack(spacing: 0) {
+                        SnapshotParam(
+                            id: "record.step.\(index + 1).grind.value",
+                            title: "params.grind", value: "\(snapshot.parameters.grind)"
+                        )
+                        SnapshotSeparator()
+                        SnapshotParam(
+                            id: "record.step.\(index + 1).motor.value",
+                            title: "params.motor", value: "\(snapshot.parameters.motor)"
+                        )
+                        SnapshotSeparator()
+                        SnapshotParam(
+                            id: "record.step.\(index + 1).feed.value",
+                            title: "params.feed", value: "\(snapshot.parameters.feed)"
+                        )
+                    }
+                    if let dose = RecordStepDosePresentation.text(for: snapshot.parameters.dose) {
+                        HStack {
+                            Text("params.dose")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.muted)
+                            Spacer()
+                            Text(dose)
+                                .font(.system(size: 14, weight: .semibold))
+                                .accessibilityIdentifier("record.step.\(index + 1).dose.value")
+                        }
+                    }
+                    HStack {
+                        Text(snapshot.startedAt, format: .dateTime.hour().minute().second())
+                        Image(systemName: "arrow.right")
+                        Text(snapshot.endedAt, format: .dateTime.hour().minute().second())
+                        Spacer()
+                        let seconds = SessionElapsed.seconds(startedAt: snapshot.startedAt, at: snapshot.endedAt)
+                        Text("record.duration \(seconds)")
+                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.muted)
+                    if snapshot.manuallyStopped {
+                        Label("record.manualStop", systemImage: "hand.raised")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.muted)
+                    }
+                }
+                .padding(16)
+                .cardStyle()
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("record.step.\(index + 1)")
             }
         }
     }

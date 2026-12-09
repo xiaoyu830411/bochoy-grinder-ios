@@ -21,6 +21,15 @@ final class NewProfileFlowStateTests: XCTestCase {
         XCTAssertEqual(draft.parameters, GrindParameters(grind: 760, motor: 1100, feed: 76))
     }
 
+    func test_draft_capturesEveryConfiguredStep() {
+        let state = NewProfileFlowState(beans: [], grinders: [])
+        let second = GrindStep(grind: 50, motor: 1300, feed: 70)
+        state.stepPlan.appendStep()
+        state.stepPlan.updateStep(second, at: 1)
+
+        XCTAssertEqual(state.draft.stepPlan.steps, [GrindStep(grind: 830, motor: 1200, feed: 88), second])
+    }
+
     func test_blankProfileName_cannotAdvance() {
         let state = NewProfileFlowState(beans: [], grinders: [])
         state.name = "   "
@@ -92,5 +101,24 @@ final class NewProfileFlowStateTests: XCTestCase {
         let state = NewProfileFlowState(beans: [bean], grinders: [])
 
         XCTAssertEqual(state.steps, [.name, .beans, .parameters])
+    }
+
+    func test_doseAndParameters_shareFirstStepWithoutDroppingDose() {
+        let state = NewProfileFlowState(beans: [], grinders: [])
+        state.dose = 19
+
+        state.parameters = GrindParameters(grind: 760, motor: 1100, feed: 76)
+
+        XCTAssertEqual(state.stepPlan.steps[0].dose, StepDose(grams: 19))
+        XCTAssertEqual(state.draft.stepPlan.steps[0].dose, StepDose(grams: 19))
+    }
+
+    func test_firstStepDose_canBeExplicitlyBlank() {
+        let state = NewProfileFlowState(beans: [], grinders: [])
+
+        state.dose = nil
+
+        XCTAssertNil(state.draft.dose)
+        XCTAssertEqual(state.draft.stepPlan.steps[0].dose, StepDose(grams: nil))
     }
 }

@@ -14,6 +14,56 @@ final class GrinderControllerTests: XCTestCase {
         return (controller, transport)
     }
 
+    // MARK: - 主动状态读取
+
+    func test_readSystemState_updatesSnapshotWithFreshValue() async throws {
+        let (sut, transport) = await makeSUT { await $0.setReadValues([.systemState: 0]) }
+        try await sut.initialize()
+        await transport.setReadValues([.systemState: 1])
+
+        let state = try await sut.readSystemState()
+
+        XCTAssertEqual(state, .grinding)
+        let snapshot = await sut.snapshot
+        XCTAssertEqual(snapshot.state, .grinding)
+    }
+
+    func test_readSystemState_preservesUnknownRawValue() async throws {
+        let (sut, _) = await makeSUT { await $0.setReadValues([.systemState: 9]) }
+
+        let state = try await sut.readSystemState()
+
+        XCTAssertEqual(state, .unknown(9))
+    }
+
+    func test_readSystemState_propagatesReadFailure() async {
+        let (sut, _) = await makeSUT { await $0.setReadFailures([.systemState]) }
+
+        await XCTAssertThrowsErrorAsync(try await sut.readSystemState())
+    }
+
+    func test_readSystemState_rejectsUndecodableData() async {
+        let sut = GrinderController(transport: InvalidStateTransport())
+
+        await XCTAssertThrowsErrorAsync(try await sut.readSystemState())
+    }
+
+    func test_readSystemState_waitsForPriorGrindAdjustmentUnit() async throws {
+        let (sut, transport) = await makeSUT { await $0.setWriteDelayNanos(20_000_000) }
+        async let writes: Void = sut.setGrindSetting(830)
+        try await Task.sleep(nanoseconds: 5_000_000)
+
+        async let read: GrinderSystemState = sut.readSystemState()
+        _ = try await (writes, read)
+
+        let ops = await transport.snapshotOps()
+        XCTAssertEqual(ops, [
+            .write(.targetAngle, 830),
+            .write(.bootSign, CrystalGATT.BootCommand.applyTarget.rawValue),
+            .read(.systemState)
+        ])
+    }
+
     // MARK: - §5.2 设置研磨度：必须按顺序写两次
 
     func test_setGrindSetting_writesTargetAngleThenApplySign_inOrder() async throws {

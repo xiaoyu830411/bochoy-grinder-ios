@@ -1,6 +1,6 @@
-# TestFlight 外部分发 Runbook（ADR 0008）
+# TestFlight 外部分发 Runbook（ADR 0008、0013）
 
-目标：从干净源码构建 `com.yanglinkui.bochoy.grinder`，完成真机 BLE 验收、TestFlight 上传、外部 Beta App Review，并在审核通过后开启 50 人上限的公开链接。
+目标：从干净源码构建 `com.yanglinkui.bochoy.grinder`，完成真机验收、TestFlight 上传和外部 Beta App Review。当前公开链接已启用，人数上限按 ADR 0013 为 100；上限调整是独立且立即生效的群组级操作。
 
 > 本文只使用占位符。不得把 `.p8`、Apple 密码、审核联系人手机号、实际公开链接或签名私钥写入仓库。所有 `asc` 调用均设置 `DO_NOT_TRACK=1`；网页会话只用于一次性初始化，后续优先使用公开 API。
 
@@ -8,9 +8,9 @@
 
 - App：中文“菠菜研磨”／英文“Bochoy Grinder”。
 - Bundle ID：`com.yanglinkui.bochoy.grinder`。
-- 版本：`BochoyGrinder/Info.plist` 是唯一版本来源，首版 `0.1 (1)`。
+- 版本：`BochoyGrinder/Info.plist` 是唯一版本来源；当前发布候选为 `1.0 (5)`，TestFlight Beta 标识为 `1.0-beta.1`。
 - App Store Connect：主要语言 `zh-Hans`，SKU `bochoy-grinder-ios-001`，完全访问权限。
-- 外部群组：“CRYSTAL 用户测试”；Open to Anyone，上限 50，审核通过后开启链接。
+- 外部群组：“CRYSTAL 用户测试”；Open to Anyone 已启用，当前上限 100。人数上限调整须单独确认生效时机，因为它也会立即影响当前旧构建。
 - Team：`XR8GH765LP`；Xcode 自动签名。临时 Admin Key 不得用于证书或描述文件。
 - 工具：XcodeGen、Xcode 26+、`asc` 7.9+。构建产物放 `.build/testflight/`，该目录已被 Git 忽略。
 
@@ -238,12 +238,14 @@ asc --profile bochoy-app-manager testflight review submissions list --build-id <
 asc --profile bochoy-app-manager testflight distribution view --build-id <BUILD_ID>
 ```
 
-审核拒绝或需要补充材料时停止，不开放链接。审核通过后才启用 Open to Anyone 和 50 人上限：
+审核拒绝或需要补充材料时停止。当前公开链接已经启用；本轮按 ADR 0013 单独确认**立即**把上限调整为 100，因此旧构建也立即获得更大容量，不等待新版审核：
 
 ```bash
 asc --profile bochoy-app-manager testflight groups edit --id <GROUP_ID> \
-  --public-link-enabled --public-link-limit-enabled --public-link-limit 50
-asc --profile bochoy-app-manager testflight groups view --id <GROUP_ID>
+  --public-link-limit-enabled --public-link-limit 100
+asc --profile bochoy-app-manager testflight groups list \
+  --app <APP_ID> --id <GROUP_ID> \
+  --fields name,isInternalGroup,publicLinkEnabled,publicLinkLimitEnabled,publicLinkLimit
 asc --profile bochoy-app-manager testflight groups recruitment view --group-id <GROUP_ID>
 ```
 

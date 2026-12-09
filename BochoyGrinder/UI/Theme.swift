@@ -187,25 +187,34 @@ struct SectionTitle: View {
 struct PrototypeTopBar: View {
     let titleKey: LocalizedStringKey
     var trailing: AnyView?
+    var showsBack = true
     @Environment(\.dismiss) private var dismiss
     private let onBack: (() -> Void)?
 
-    init(_ titleKey: LocalizedStringKey, trailing: AnyView? = nil, onBack: (() -> Void)? = nil) {
+    init(
+        _ titleKey: LocalizedStringKey, trailing: AnyView? = nil,
+        showsBack: Bool = true, onBack: (() -> Void)? = nil
+    ) {
         self.titleKey = titleKey
         self.trailing = trailing
+        self.showsBack = showsBack
         self.onBack = onBack
     }
 
     var body: some View {
         ZStack {
             HStack {
-                Button { if let onBack { onBack() } else { dismiss() } } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(Theme.ink)
+                if showsBack {
+                    Button { if let onBack { onBack() } else { dismiss() } } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                    }
+                    .buttonStyle(IconButtonStyle())
+                    .accessibilityIdentifier("prototype.back")
+                } else {
+                    Spacer().frame(width: 48, height: 48)
                 }
-                .buttonStyle(IconButtonStyle())
-                .accessibilityIdentifier("prototype.back")
                 Spacer()
                 trailing
                     .frame(minWidth: 44, minHeight: 44)

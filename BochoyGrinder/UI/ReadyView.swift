@@ -5,9 +5,20 @@ struct ReadyView: View {
 
     let model: AppModel
     var onCancel: (() -> Void)? = nil
+    var onCompletedWithoutRecord: (() -> Void)? = nil
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
     private var startDisabled: Bool { !model.coordinator.isReadyForStart }
+
+    private var awaitingContinuation: Bool {
+        if case .awaitingContinuation = model.coordinator.multiStepRun?.transition { return true }
+        return false
+    }
+
+    private var nextSyncAt: Date? {
+        if case .waiting(let date) = model.coordinator.multiStepRun?.transition { return date }
+        return nil
+    }
 
     private var failureKey: String? {
         guard !model.coordinator.isPhysicalSessionActive else { return nil }
@@ -20,9 +31,36 @@ struct ReadyView: View {
         return model.coordinator.isReadyForStart
     }
 
+    private var heading: LocalizedStringKey {
+        if model.coordinator.isPhysicalSessionActive { return "ready.physicalGrinding" }
+        if awaitingContinuation { return "multi.continue.heading" }
+        if failureKey != nil { return "ready.syncFailedHeading" }
+        guard model.coordinator.currentPreparedStep != nil else {
+            return showsReadyContent ? "ready.heading" : "ready.syncingHeading"
+        }
+        let number = (model.coordinator.multiStepRun?.currentStepIndex ?? 0) + 1
+        return showsReadyContent ? "ready.stepReady \(number)" : "ready.stepSyncing \(number)"
+    }
+
+    private var preparedDose: String {
+        guard let grams = model.coordinator.currentPreparedStep?.dose?.grams else { return "—" }
+        return "\(String(format: "%g", grams)) g"
+    }
+
+    private var preparationHint: LocalizedStringKey? {
+        if model.coordinator.isPhysicalSessionActive { return nil }
+        if awaitingContinuation { return "multi.continue.hint" }
+        if failureKey != nil { return "ready.syncFailedHint" }
+        return showsReadyContent ? "ready.readyHint" : "ready.syncingHint"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            PrototypeTopBar("ready.title", onBack: onCancel)
+            PrototypeTopBar(
+                "ready.title",
+                showsBack: onCancel != nil && model.coordinator.preparationBackAction != .hidden,
+                onBack: onCancel
+            )
                 .padding(.horizontal, 22)
 
             ScrollView {
@@ -31,17 +69,38 @@ struct ReadyView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.accentDark)
 
+                    if let run = model.coordinator.multiStepRun {
+                        Label("multi.doNotQuit", systemImage: "exclamationmark.triangle.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Theme.warm)
+                        Text("multi.stepProgress \(run.currentStepIndex + 1) \(run.plan.steps.count)")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.accentDark)
+                            .accessibilityIdentifier("multi.stepProgress")
+                    }
+
                     VStack(alignment: .leading, spacing: 9) {
-                        Text(model.coordinator.isPhysicalSessionActive ? "ready.physicalGrinding" : (failureKey != nil
-                             ? "ready.syncFailedHeading"
-                             : (showsReadyContent ? "ready.heading" : "ready.syncingHeading")))
+                        Text(heading)
                             .font(.system(size: 28, weight: .bold))
                             .tracking(-0.6)
-                        if !model.coordinator.isPhysicalSessionActive {
-                            Text(failureKey != nil
-                                 ? "ready.syncFailedHint"
-                                 : (showsReadyContent ? "ready.readyHint" : "ready.syncingHint"))
+                        if let preparationHint {
+                            Text(preparationHint)
                                 .font(.system(size: 13))
+                                .foregroundStyle(Theme.muted)
+                        }
+                    }
+
+                    if let nextSyncAt {
+                        VStack(alignment: .leading, spacing: 6) {
+                            TimelineView(.periodic(from: .now, by: 0.2)) { context in
+                                let seconds = max(0, Int(ceil(nextSyncAt.timeIntervalSince(context.date))))
+                                Text("multi.nextCheck \(seconds)")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(Theme.muted)
+                                    .accessibilityIdentifier("multi.waiting")
+                            }
+                            Text("multi.waiting.hint")
+                                .font(.system(size: 12))
                                 .foregroundStyle(Theme.muted)
                         }
                     }
@@ -121,7 +180,20 @@ struct ReadyView: View {
                     .padding(18)
                     .cardStyle()
 
-                    if let params = model.coordinator.pushedParameters {
+                    if let step = model.coordinator.currentPreparedStep {
+                        HStack {
+                            ReadyParam(title: "params.grind", value: "\(step.grind)")
+                            ReadyParam(title: "params.motor", value: "\(step.motor)")
+                            ReadyParam(title: "params.feed", value: "\(step.feed)")
+                            ReadyParam(
+                                title: "params.dose", value: preparedDose,
+                                identifier: "ready.step.dose.value"
+                            )
+                        }
+                        .padding(.vertical, 17)
+                        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+                        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+                    } else if let params = model.coordinator.pushedParameters {
                         HStack {
                             ReadyParam(title: "params.grind", value: "\(params.grind)")
                             ReadyParam(title: "params.motor", value: "\(params.motor)")
@@ -136,7 +208,14 @@ struct ReadyView: View {
             }
 
             VStack(spacing: 12) {
-                if failureKey != nil {
+                if awaitingContinuation {
+                    Button("multi.continue") {
+                        Task { await model.coordinator.retryPreparation() }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(!model.coordinator.isConnected || model.coordinator.systemState != .idle)
+                    .accessibilityIdentifier("multi.continue")
+                } else if failureKey != nil {
                     Button("ready.resync") {
                         Task { await model.coordinator.retryPreparation() }
                     }
@@ -144,7 +223,7 @@ struct ReadyView: View {
                     .disabled(!model.coordinator.isConnected || model.coordinator.pushedParameters == nil)
                     .accessibilityIdentifier("ready.retry")
                 }
-                if !model.coordinator.isPhysicalSessionActive {
+                if !model.coordinator.isPhysicalSessionActive, !awaitingContinuation {
                     if model.coordinator.isAppControlDisabled {
                         if model.coordinator.isReadyForStart {
                             Text("ready.physicalPrompt")
@@ -182,6 +261,11 @@ struct ReadyView: View {
         .foregroundStyle(Theme.ink)
         .hidesPrototypeBottomNav()
         .navigationBarHidden(true)
+        .onChange(of: model.coordinator.phase) { _, phase in
+            if case .completedWithoutRecord = phase {
+                onCompletedWithoutRecord?()
+            }
+        }
         .task { await model.coordinator.synchronizePreparedParameters() }
         .alert(LocalizedStringKey(model.coordinator.startError ?? "start.failed"), isPresented: Binding(
             get: { model.coordinator.startError != nil },
@@ -194,7 +278,7 @@ struct ReadyView: View {
     }
 }
 
-private struct ReadyCheck: View {
+struct ReadyCheck: View {
     let title: LocalizedStringKey
     let isComplete: Bool
     let isFailed: Bool
@@ -223,14 +307,21 @@ private struct ReadyCheck: View {
     }
 }
 
-private struct ReadyParam: View {
+struct ReadyParam: View {
     let title: LocalizedStringKey
     let value: String
+    var identifier: String? = nil
 
     var body: some View {
         VStack(spacing: 6) {
             Text(title).font(.system(size: 12)).foregroundStyle(Theme.muted)
-            Text(value).font(.system(size: 21, weight: .semibold)).monospacedDigit()
+            if let identifier {
+                Text(value)
+                    .font(.system(size: 21, weight: .semibold)).monospacedDigit()
+                    .accessibilityIdentifier(identifier)
+            } else {
+                Text(value).font(.system(size: 21, weight: .semibold)).monospacedDigit()
+            }
         }
         .frame(maxWidth: .infinity)
     }

@@ -69,6 +69,61 @@ final class RecordFactoryTests: XCTestCase {
         XCTAssertNil(record.localCountdownSeconds)
     }
 
+    func test_legacyStepWithoutDoseMarker_omitsReferenceDoseText() {
+        XCTAssertNil(RecordStepDosePresentation.text(for: nil))
+    }
+
+    func test_explicitBlankStepDose_displaysPlaceholder() {
+        XCTAssertEqual(RecordStepDosePresentation.text(for: StepDose(grams: nil)), "—")
+    }
+
+    func test_valuedStepDose_displaysGrams() {
+        XCTAssertEqual(RecordStepDosePresentation.text(for: StepDose(grams: 18)), "18 g")
+    }
+
+    func test_multiStepRecord_aggregatesOnlyActualSteps() throws {
+        let snapshots = [
+            GrindStepSnapshot(
+                parameters: GrindStep(grind: 20, motor: 1100, feed: 60, dose: StepDose(grams: 18)),
+                startedAt: Date(timeIntervalSince1970: 1_000),
+                endedAt: Date(timeIntervalSince1970: 1_020),
+                originRaw: SessionOrigin.appInitiated.rawValue, manuallyStopped: false
+            ),
+            GrindStepSnapshot(
+                parameters: GrindStep(grind: 50, motor: 1200, feed: 70, dose: StepDose(grams: nil)),
+                startedAt: Date(timeIntervalSince1970: 1_100),
+                endedAt: Date(timeIntervalSince1970: 1_120),
+                originRaw: SessionOrigin.appInitiated.rawValue, manuallyStopped: true
+            )
+        ]
+
+        let record = try XCTUnwrap(RecordFactory.makeMultiStepRecord(
+            snapshots: snapshots, plannedStepCount: 3, status: .incomplete, context: context
+        ))
+
+        XCTAssertEqual(record.stepSnapshots, snapshots)
+        XCTAssertNil(record.beanWeight, "分段参考豆重不得预填整次实际豆重")
+        XCTAssertEqual(record.plannedStepCount, 3)
+        XCTAssertEqual(record.runStatus, .incomplete)
+        XCTAssertEqual(record.startedAt, snapshots[0].startedAt)
+        XCTAssertEqual(record.endedAt, snapshots[1].endedAt)
+        XCTAssertEqual(record.grind, 20)
+        XCTAssertEqual(record.motor, 1100)
+        XCTAssertEqual(record.feed, 60)
+        XCTAssertTrue(record.manuallyStopped)
+    }
+
+    func test_manualRecord_rejectsMultiStepConfiguration() {
+        let record = RecordFactory.makeManualRecord(
+            context: context, parameters: params,
+            startedAt: Date(timeIntervalSince1970: 1_000),
+            endedAt: Date(timeIntervalSince1970: 1_030),
+            plannedStepCount: 2
+        )
+
+        XCTAssertNil(record, "多段配置不得通过手动补记只保存第一步")
+    }
+
     // MARK: - 待补（pending）规则：评分/液重/萃取时间/备注任一非空才清除
 
     func test_newRecord_isPending() {

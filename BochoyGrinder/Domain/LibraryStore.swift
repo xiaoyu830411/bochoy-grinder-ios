@@ -194,12 +194,15 @@ struct LibraryStore {
 
     @discardableResult
     func addProfile(_ draft: NewProfileDraft, to drink: Drink) -> GrindProfile {
+        let plan = draft.stepPlan.normalizedReferenceDoses()
+        let first = plan.steps[0]
         let profile = GrindProfile(
             name: draft.name, drinkId: drink.id, beanIds: draft.beanIDs,
-            grinderId: draft.grinderID, dose: ReferenceDose.normalized(draft.dose),
-            grind: Int(draft.parameters.grind), motor: Int(draft.parameters.motor),
-            feed: Int(draft.parameters.feed)
+            grinderId: draft.grinderID, dose: first.dose?.grams,
+            grind: Int(first.grind), motor: Int(first.motor),
+            feed: Int(first.feed)
         )
+        profile.steps = plan.steps
         context.insert(profile)
         try? context.save()
         return profile

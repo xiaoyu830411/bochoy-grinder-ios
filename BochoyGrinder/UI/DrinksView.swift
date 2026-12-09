@@ -533,7 +533,13 @@ struct GrindProfileCard: View {
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 7) {
-                Text(title).font(.system(size: 17, weight: .semibold))
+                HStack(spacing: 8) {
+                    Text(title).font(.system(size: 17, weight: .semibold))
+                    if profile.steps.count > 1 {
+                        SoftBadge(titleKey: "profiles.stepCount \(profile.steps.count)")
+                            .accessibilityIdentifier("profile.stepCount.badge")
+                    }
+                }
                 Text(subtitle)
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.muted)
@@ -555,6 +561,21 @@ struct GrindProfileCard: View {
 }
 
 /// 配置卡片列表：点卡片直接进入参数页；底部新建配置。
+private struct ProfilePresentation: Identifiable, Hashable {
+    let profile: GrindProfile
+    let allowsStepStructureEditing: Bool
+    var id: UUID { profile.id }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.allowsStepStructureEditing == rhs.allowsStepStructureEditing
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(allowsStepStructureEditing)
+    }
+}
+
 private struct DrinkDetailView: View {
 
     @Bindable var model: AppModel
@@ -566,7 +587,7 @@ private struct DrinkDetailView: View {
     @Query private var beans: [Bean]
     @Query private var grinders: [Grinder]
     @State private var addingProfile = false
-    @State private var selectedProfile: GrindProfile?
+    @State private var selectedProfile: ProfilePresentation?
     @State private var deletingProfile: GrindProfile?
 
     private var store: LibraryStore { LibraryStore(context: context) }
@@ -605,7 +626,7 @@ private struct DrinkDetailView: View {
                 ForEach(profiles) { profile in
                     Button {
                         model.selectProfile(profile, drink: drink)
-                        selectedProfile = profile
+                        selectedProfile = ProfilePresentation(profile: profile, allowsStepStructureEditing: false)
                     } label: {
                         GrindProfileCard(
                             title: profile.name,
@@ -623,7 +644,7 @@ private struct DrinkDetailView: View {
                         }
                         Button {
                             model.selectProfile(profile, drink: drink)
-                            selectedProfile = profile
+                            selectedProfile = ProfilePresentation(profile: profile, allowsStepStructureEditing: true)
                         } label: {
                             Label("action.edit", systemImage: "pencil")
                         }
@@ -655,10 +676,12 @@ private struct DrinkDetailView: View {
         .foregroundStyle(Theme.ink)
         .hidesPrototypeBottomNav()
         .navigationBarHidden(true)
-        .navigationDestination(item: $selectedProfile) { _ in
-            ConfigParamsView(model: model, onShowRecords: onShowRecords, onCancelReady: {
-                selectedProfile = nil
-            })
+        .navigationDestination(item: $selectedProfile) { route in
+            ConfigParamsView(
+                model: model, onShowRecords: onShowRecords,
+                onCancelReady: { selectedProfile = nil },
+                allowsStepStructureEditing: route.allowsStepStructureEditing
+            )
         }
         .navigationDestination(isPresented: $addingProfile) {
             NewProfileFlowView(

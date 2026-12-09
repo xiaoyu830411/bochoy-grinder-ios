@@ -5,8 +5,28 @@ struct NewProfileDraft {
     let name: String
     let beanIDs: [UUID]
     let grinderID: UUID?
-    let dose: Double
-    let parameters: GrindParameters
+    let stepPlan: GrindStepPlan
+
+    var dose: Double? { stepPlan.steps[0].dose?.grams }
+    var parameters: GrindParameters { stepPlan.steps[0].parameters }
+
+    init(name: String, beanIDs: [UUID], grinderID: UUID?, dose: Double?, parameters: GrindParameters) {
+        self.init(
+            name: name, beanIDs: beanIDs, grinderID: grinderID, dose: dose,
+            stepPlan: GrindStepPlan(first: GrindStep(parameters: parameters))
+        )
+    }
+
+    init(name: String, beanIDs: [UUID], grinderID: UUID?, dose: Double?, stepPlan: GrindStepPlan) {
+        self.name = name
+        self.beanIDs = beanIDs
+        self.grinderID = grinderID
+        var mirrored = stepPlan
+        var first = mirrored.steps[0]
+        first.dose = StepDose(grams: dose)
+        mirrored.updateStep(first, at: 0)
+        self.stepPlan = mirrored
+    }
 }
 
 /// 新建配置分步流程的可测试状态。
@@ -25,14 +45,31 @@ final class NewProfileFlowState {
     private(set) var selectedBeanIDs: [UUID] = []
     var selectedGrinderID: UUID?
     var showsFinishedBeans = false
-    var dose: Double = 18
-    var parameters = GrindParameters(grind: 830, motor: 1200, feed: 88)
+    var dose: Double? {
+        get { stepPlan.steps[0].dose?.grams }
+        set {
+            var first = stepPlan.steps[0]
+            first.dose = StepDose(grams: newValue)
+            stepPlan.updateStep(first, at: 0)
+        }
+    }
+    var stepPlan = GrindStepPlan(first: GrindStep(grind: 830, motor: 1200, feed: 88))
+    var parameters: GrindParameters {
+        get { stepPlan.steps[0].parameters }
+        set {
+            var first = stepPlan.steps[0]
+            first.grind = newValue.grind
+            first.motor = newValue.motor
+            first.feed = newValue.feed
+            stepPlan.updateStep(first, at: 0)
+        }
+    }
 
     var draft: NewProfileDraft {
         NewProfileDraft(
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             beanIDs: selectedBeanIDs, grinderID: selectedGrinderID,
-            dose: dose, parameters: parameters
+            dose: dose, stepPlan: stepPlan
         )
     }
 

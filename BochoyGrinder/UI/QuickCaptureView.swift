@@ -21,6 +21,19 @@ struct QuickCaptureView: View {
                 .buttonStyle(IconButtonStyle())
             }
 
+            if record.plannedStepCount > 1 {
+                HStack(spacing: 8) {
+                    SoftBadge(
+                        titleKey: record.runStatus == .incomplete ? "record.incomplete" : "record.complete",
+                        warm: record.runStatus == .incomplete
+                    )
+                    Text("record.executedSteps \(record.stepSnapshots.count) \(record.plannedStepCount)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.muted)
+                }
+                .accessibilityIdentifier("capture.multiStepStatus")
+            }
+
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                 CaptureField(title: "capture.beanWeight", value: $record.beanWeight, unit: "g")
                 CaptureField(title: "capture.groundWeight", value: $record.groundWeight, unit: "g")

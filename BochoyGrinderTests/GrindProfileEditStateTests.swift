@@ -29,6 +29,14 @@ final class GrindProfileEditStateTests: XCTestCase {
         XCTAssertTrue(sut.isDirty)
     }
 
+    func test_appendingStep_makesDirty() {
+        let sut = makeSUT()
+
+        sut.editingStepPlan.appendStep()
+
+        XCTAssertTrue(sut.isDirty)
+    }
+
     func test_save_persistsEditingIntoSaved_andClearsDirty() {
         let sut = makeSUT()
         sut.editingParameters.grind = 900
@@ -50,6 +58,26 @@ final class GrindProfileEditStateTests: XCTestCase {
         XCTAssertEqual(sut.savedParameters.grind, 830, "发送不得隐式落库")
     }
 
+    func test_stepsToPush_returnsEveryUnsavedEditingStep() {
+        let sut = makeSUT()
+        let second = GrindStep(grind: 50, motor: 1300, feed: 70)
+        sut.editingStepPlan.appendStep()
+        sut.editingStepPlan.updateStep(second, at: 1)
+
+        XCTAssertEqual(sut.stepsToPush.steps, [GrindStep(grind: 830, motor: 1200, feed: 88, dose: StepDose(grams: 18)), second])
+    }
+
+    func test_save_persistsEveryEditingStep() {
+        let sut = makeSUT()
+        let second = GrindStep(grind: 50, motor: 1300, feed: 70)
+        sut.editingStepPlan.appendStep()
+        sut.editingStepPlan.updateStep(second, at: 1)
+
+        sut.save()
+
+        XCTAssertEqual(sut.savedStepPlan.steps, [GrindStep(grind: 830, motor: 1200, feed: 88, dose: StepDose(grams: 18)), second])
+    }
+
     func test_discardChanges_restoresSaved_andClearsDirty() {
         let sut = makeSUT()
         sut.editingParameters.grind = 950
@@ -58,6 +86,18 @@ final class GrindProfileEditStateTests: XCTestCase {
         XCTAssertEqual(sut.editingParameters.grind, 830)
         XCTAssertEqual(sut.editingDose, 18)
         XCTAssertFalse(sut.isDirty)
+    }
+
+    func test_discardChanges_restoresEverySavedStep() throws {
+        let first = GrindStep(grind: 20, motor: 1100, feed: 60, dose: StepDose(grams: 18))
+        let second = GrindStep(grind: 50, motor: 1200, feed: 70)
+        let saved = try XCTUnwrap(GrindStepPlan(steps: [first, second]))
+        let sut = GrindProfileEditState(savedStepPlan: saved, savedDose: 18)
+        sut.editingStepPlan.removeStep(at: 1)
+
+        sut.discardChanges()
+
+        XCTAssertEqual(sut.editingStepPlan, saved)
     }
 
     func test_save_doseAboveMaximum_clampsToOneHundredGrams() {
@@ -76,5 +116,54 @@ final class GrindProfileEditStateTests: XCTestCase {
         sut.save()
 
         XCTAssertEqual(sut.savedDose, 1)
+    }
+
+    func test_initialStepPlan_containsSavedFirstStepDose() {
+        XCTAssertEqual(makeSUT().savedStepPlan.steps[0].dose, StepDose(grams: 18))
+    }
+
+    func test_editingDose_updatesFirstStepDose() {
+        let sut = makeSUT()
+
+        sut.editingDose = 20
+
+        XCTAssertEqual(sut.editingStepPlan.steps[0].dose, StepDose(grams: 20))
+    }
+
+    func test_editingParameters_preservesFirstStepDose() {
+        let sut = makeSUT()
+
+        sut.editingParameters.grind = 900
+
+        XCTAssertEqual(sut.editingStepPlan.steps[0].dose, StepDose(grams: 18))
+    }
+
+    func test_save_normalizesEveryStepDoseAndPreservesExplicitBlank() throws {
+        let sut = makeSUT()
+        let steps = [
+            GrindStep(grind: 20, motor: 1100, feed: 60, dose: StepDose(grams: 101)),
+            GrindStep(grind: 50, motor: 1200, feed: 70, dose: StepDose(grams: 0.5)),
+            GrindStep(grind: 80, motor: 1300, feed: 80, dose: StepDose(grams: nil))
+        ]
+        sut.editingStepPlan = try XCTUnwrap(GrindStepPlan(steps: steps))
+
+        sut.save()
+
+        XCTAssertEqual(sut.savedStepPlan.steps.map(\.dose?.grams), [100, 1, nil])
+        XCTAssertTrue(sut.savedStepPlan.steps.allSatisfy { $0.dose != nil })
+    }
+
+    func test_stepsToPush_normalizesDosesWithoutSavingThem() throws {
+        let sut = makeSUT()
+        sut.editingStepPlan = try XCTUnwrap(GrindStepPlan(steps: [
+            GrindStep(grind: 20, motor: 1100, feed: 60, dose: StepDose(grams: 18)),
+            GrindStep(grind: 50, motor: 1200, feed: 70, dose: StepDose(grams: 101))
+        ]))
+
+        let pushed = sut.stepsToPush
+
+        XCTAssertEqual(pushed.steps.map(\.dose?.grams), [18, 100])
+        XCTAssertEqual(sut.editingStepPlan.steps[1].dose?.grams, 101)
+        XCTAssertEqual(sut.savedStepPlan.steps.count, 1)
     }
 }

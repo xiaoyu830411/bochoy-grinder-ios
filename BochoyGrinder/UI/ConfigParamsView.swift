@@ -23,11 +23,41 @@ struct ConfigParamsView: View {
     @Bindable var model: AppModel
     var onShowRecords: (() -> Void)? = nil
     var onCancelReady: (() -> Void)? = nil
+    var allowsStepStructureEditing = false
     @State private var showReady = false
     @Query private var beans: [Bean]
 
     private var linkedCount: Int {
         model.profile.beanIds.count
+    }
+
+    private var editingStepPlan: Binding<GrindStepPlan> {
+        Bindable(model.editState).editingStepPlan
+    }
+
+    private var editingStepCount: Int {
+        editingStepPlan.wrappedValue.steps.count
+    }
+
+    private func cancelPreparation() {
+        guard model.coordinator.preparationBackAction == .cancelPreparation else { return }
+        model.coordinator.cancelPreparation()
+        dismissReady()
+    }
+
+    private func dismissReady() {
+        showReady = false
+        onCancelReady?()
+    }
+
+    private var readyNavigation: Binding<Bool> {
+        Binding(
+            get: {
+                showReady && model.coordinator.pushedParameters != nil &&
+                    model.coordinator.multiStepRun?.hasStarted != true
+            },
+            set: { showReady = $0 }
+        )
     }
 
     var body: some View {
@@ -59,44 +89,42 @@ struct ConfigParamsView: View {
                         .foregroundStyle(Theme.muted)
                         .padding(.top, -12)
 
-                    VStack(spacing: 4) {
-                        ParameterRow(
-                            title: "params.grind", identifier: "parameter.grind.value",
-                            value: Bindable(model.editState).editingParameters.grind,
-                            range: 0...1500
-                        )
-                        ParameterRow(
-                            title: "params.motor", identifier: "parameter.motor.value",
-                            value: Bindable(model.editState).editingParameters.motor,
-                            range: 0...1500
-                        )
-                        ParameterRow(
-                            title: "params.feed", identifier: "parameter.feed.value",
-                            value: Bindable(model.editState).editingParameters.feed,
-                            range: 0...150
-                        )
-                    }
+                    GrindStepFields(
+                        step: editingStepPlan.step(at: 0), index: 0, totalCount: editingStepCount,
+                        onDelete: allowsStepStructureEditing ? {
+                            editingStepPlan.wrappedValue.removeStep(at: 0)
+                        } : nil
+                    )
                     .disabled(model.coordinator.phase == .sending)
 
-                    HStack(spacing: 12) {
-                        Image(systemName: "scalemass")
-                            .font(.system(size: 22))
-                            .foregroundStyle(Theme.accent)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("params.dose").font(.system(size: 14, weight: .semibold))
-                            Text("params.dose.saved").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                    if editingStepCount > 1 {
+                        ForEach(1..<editingStepCount, id: \.self) { index in
+                            GrindStepFields(
+                                step: editingStepPlan.step(at: index), index: index, totalCount: editingStepCount,
+                                onDelete: allowsStepStructureEditing ? {
+                                    editingStepPlan.wrappedValue.removeStep(at: index)
+                                } : nil
+                            )
+                            .disabled(model.coordinator.phase == .sending)
+                            .padding(.top, 4)
                         }
-                        Spacer()
-                        TextField("", value: Bindable(model.editState).editingDose, format: .number)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 70)
-                            .font(.system(size: 24, weight: .bold))
-                        Text("g").foregroundStyle(Theme.muted)
                     }
-                    .padding(16)
-                    .cardStyle()
-                    .disabled(model.coordinator.phase == .sending)
+
+                    if allowsStepStructureEditing {
+                        Button {
+                            editingStepPlan.wrappedValue.appendStep()
+                        } label: {
+                            Label("params.addStep", systemImage: "plus")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Theme.accentDark)
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 13))
+                                .overlay(RoundedRectangle(cornerRadius: 13).stroke(Theme.line))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(editingStepCount >= GrindStepPlan.maximumStepCount || model.coordinator.phase == .sending)
+                        .accessibilityIdentifier("parameter.step.add")
+                    }
 
                     NavigationLink {
                         ConfigBeanLinksView(model: model)
@@ -120,7 +148,7 @@ struct ConfigParamsView: View {
 
                     VStack(spacing: 10) {
                         Button {
-                            model.coordinator.beginPreparation(model.editState.parametersToPush)
+                            model.coordinator.beginPreparation(model.editState.stepsToPush)
                             showReady = true
                         } label: {
                             HStack(spacing: 9) {
@@ -152,24 +180,111 @@ struct ConfigParamsView: View {
         .onChange(of: model.coordinator.phase) { _, phase in
             switch phase {
             case .awaitingSync, .sending, .readyToStart, .starting, .failure:
-                showReady = true
-            case .grinding, .idle:
+                showReady = model.coordinator.multiStepRun?.hasStarted != true
+            case .grinding, .completedWithoutRecord, .idle:
                 showReady = false
             }
         }
-        .navigationDestination(isPresented: $showReady) {
-            ReadyView(model: model, onCancel: {
-                switch model.coordinator.phase {
-                case .awaitingSync, .sending, .readyToStart, .failure:
-                    break
-                case .idle, .starting, .grinding:
-                    return
-                }
-                model.coordinator.cancelPreparation()
-                showReady = false
-                onCancelReady?()
-            })
+        .navigationDestination(isPresented: readyNavigation) {
+            ReadyView(
+                model: model,
+                onCancel: cancelPreparation,
+                onCompletedWithoutRecord: dismissReady
+            )
         }
+    }
+}
+
+/// 新建与编辑共用同一组步骤控件；第一步保留既有 UI 测试标识。
+struct GrindStepFields: View {
+    @Binding var step: GrindStep
+    let index: Int
+    let totalCount: Int
+    var onDelete: (() -> Void)? = nil
+
+    private func identifier(for parameter: String) -> String {
+        index == 0 ? "parameter.\(parameter).value" : "parameter.step.\(index + 1).\(parameter).value"
+    }
+
+    private var dose: Binding<Double?> {
+        Binding(
+            get: { step.dose?.grams },
+            set: { step.dose = StepDose(grams: $0) }
+        )
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            if totalCount > 1 {
+                HStack {
+                    Text("params.step \(index + 1)")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.accentDark)
+                    Spacer()
+                    if let onDelete {
+                        Button(action: onDelete) {
+                            Image(systemName: "trash")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Theme.danger)
+                                .frame(width: 44, height: 40)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("params.deleteStep")
+                        .accessibilityIdentifier("parameter.step.\(index + 1).delete")
+                    }
+                }
+            }
+            ParameterRow(
+                title: "params.grind", identifier: identifier(for: "grind"),
+                value: $step.grind, range: 0...1500
+            )
+            ParameterRow(
+                title: "params.motor", identifier: identifier(for: "motor"),
+                value: $step.motor, range: 0...1500
+            )
+            ParameterRow(
+                title: "params.feed", identifier: identifier(for: "feed"),
+                value: $step.feed, range: 0...150
+            )
+            StepDoseRow(dose: dose, identifier: identifier(for: "dose"))
+                .padding(.top, 8)
+        }
+    }
+}
+
+private struct StepDoseRow: View {
+    @Binding var dose: Double?
+    let identifier: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "scalemass")
+                .font(.system(size: 22))
+                .foregroundStyle(Theme.accent)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("params.dose").font(.system(size: 14, weight: .semibold))
+                Text("params.dose.saved").font(.system(size: 11)).foregroundStyle(Theme.muted)
+            }
+            Spacer()
+            TextField("", value: $dose, format: .number)
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 70)
+                .font(.system(size: 24, weight: .bold))
+                .accessibilityIdentifier(identifier)
+            Text("g").foregroundStyle(Theme.muted)
+        }
+        .padding(16)
+        .cardStyle()
+    }
+}
+
+extension Binding where Value == GrindStepPlan {
+    func step(at index: Int) -> Binding<GrindStep> {
+        Binding<GrindStep>(
+            get: { wrappedValue.steps[index] },
+            set: { wrappedValue.updateStep($0, at: index) }
+        )
     }
 }
 

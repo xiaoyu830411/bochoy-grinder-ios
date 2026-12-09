@@ -2721,6 +2721,18 @@
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "请等待当前研磨结束后再启动。" } }
       }
     },
+    "ready.stepReady %lld": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Segment %lld Ready" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "第 %lld 段已准备好" } }
+      }
+    },
+    "ready.stepSyncing %lld": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Preparing Segment %lld" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "正在准备第 %lld 段" } }
+      }
+    },
     "ready.heading": {
       "localizations": {
         "en": {
@@ -3551,6 +3563,42 @@
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "When enabled, use the grinder buttons to start and stop. The app only syncs parameters and shows device status." } },
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "开启后，请使用磨豆机按键启停。App 仅同步参数并显示设备状态。" } }
+      }
+    },
+    "settings.records": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Grind Records" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "研磨记录" } }
+      }
+    },
+    "records.disabled": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Grind recording is off. Turn it on in Settings if needed." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "记录功能已关闭，如有需要请到设置开启" } }
+      }
+    },
+    "session.completed": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Grinding Complete" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "研磨结束" } }
+      }
+    },
+    "action.back": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Back" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "返回" } }
+      }
+    },
+    "settings.recordNewGrinds": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Record New Grinds" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "记录新研磨" } }
+      }
+    },
+    "settings.recordNewGrinds.hint": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "When off, App-started grinds do not create records and manual entries are unavailable. Existing records can still be viewed, edited, and deleted. Changes apply from the next App-started grind." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "关闭后，App 发起的研磨不会生成记录，也不能手动补记；已有记录仍可查看、编辑和删除。更改从下一次 App 研磨开始生效。" } }
       }
     },
     "settings.default": {
@@ -4721,7 +4769,36 @@
           }
         }
       }
-    }
+    },
+    "multi.continue": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Continue to Next Segment" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "继续下一段" } } } },
+    "multi.continue.heading": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Next Segment Needs Confirmation" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "下一段需要手动继续" } } } },
+    "multi.continue.hint": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "The automatic sync was interrupted. Confirm the grinder is idle, then restart the full 3-second check." } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "自动同步已中断。确认磨豆机空闲后，重新执行完整 3 秒检查。" } } } },
+    "multi.doNotQuit": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Do not quit the app while grinding" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "研磨期间不要退出 App" } } } },
+    "multi.endRemaining": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Abandon Remaining Segments" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "放弃剩余段研磨" } } } },
+    "multi.endRemaining.confirm": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Confirm Abandon" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "确认放弃" } } } },
+    "multi.endRemaining.message": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "This abandons the run without sending a stop command. Completed segments are saved as an incomplete record when recording is enabled; otherwise the run ends without a record." } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "将放弃本次运行，不会发送停止命令。记录开启且已有完成段时保存未完成记录；否则不生成记录。" } } } },
+    "multi.endRemaining.title": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Abandon This Run?" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "放弃本次研磨？" } } } },
+    "multi.nextCheck %lld": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Checking idle state in %lld s" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "%lld 秒后再次检查空闲" } } } },
+    "multi.physicalStop": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "This segment started on the grinder. Use the grinder to stop it." } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "本段由机身启动，请使用机身停止。" } } } },
+    "multi.ready.heading": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Prepare This Segment" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "准备当前段" } } } },
+    "multi.ready.hint": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "The app syncs parameters only. Start each segment manually." } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "App 只同步参数，每一段都需要手动开始。" } } } },
+    "multi.stepProgress %lld %lld": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Segment %1$lld of %2$lld" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "第 %1$lld / %2$lld 段" } } } },
+    "multi.stop.message": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Stopping ends this segment and abandons all remaining segments." } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "停止将结束当前段，并放弃所有剩余段。" } } } },
+    "multi.title": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Multi-segment Grinding" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "多段研磨" } } } },
+    "multi.waiting.heading": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Segment Complete" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "当前段已完成" } } } },
+    "multi.waiting.hint": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "The next segment syncs only after a fresh idle check. It will not start automatically." } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "再次确认空闲后才同步下一段，不会自动开始研磨。" } } } },
+    "params.addStep": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Multi-segment Grinding" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "多段研磨" } } } },
+    "params.deleteStep": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Delete Segment" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "删除段" } } } },
+    "params.step %lld": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Segment %lld" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "第 %lld 段" } } } },
+    "profiles.stepCount %lld": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "%lld-segment Grind" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "%lld 段研磨" } } } },
+    "record.complete": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Complete" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "已完成" } } } },
+    "record.duration %lld": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "%lld s" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "%lld 秒" } } } },
+    "record.executedSteps %lld %lld": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Executed %1$lld / %2$lld segments" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "已执行 %1$lld / %2$lld 段" } } } },
+    "record.incomplete": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Incomplete" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "未完成" } } } },
+    "record.multiStepManualHint": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Multi-segment profiles cannot be added manually; recording only the first segment is not supported." } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "多段配置不支持手动补记，不能只记录第一段。" } } } },
+    "record.origin.app": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Started from App" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "App 启动" } } } },
+    "record.origin.physical": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Started on Grinder" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "机身启动" } } } },
+    "record.stepCount %lld": { "localizations": { "en": { "stringUnit": { "state": "translated", "value": "%lld-segment Grind" } }, "zh-Hans": { "stringUnit": { "state": "translated", "value": "%lld 段研磨" } } } }
   },
   "version": "1.0"
 }

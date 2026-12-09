@@ -5,6 +5,22 @@ import SwiftData
 @MainActor
 final class GrinderControlPreferenceStoreTests: XCTestCase {
 
+    func test_recordCreationPreference_defaultsToEnabled() {
+        withStore { _, store in
+            XCTAssertTrue(store.isRecordingEnabled)
+        }
+    }
+
+    func test_disablingRecordCreation_persistsAcrossStoreInstances() {
+        withStore { defaults, store in
+            store.isRecordingEnabled = false
+
+            let nextLaunch = GrinderControlPreferenceStore(defaults: defaults)
+
+            XCTAssertFalse(nextLaunch.isRecordingEnabled)
+        }
+    }
+
     func test_disablingAppControl_persistsAcrossStoreInstances() {
         withStore { defaults, store in
             XCTAssertFalse(store.isAppControlDisabled, "默认必须保留 App 启停")

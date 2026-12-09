@@ -113,6 +113,20 @@ public actor GrinderController {
         }
     }
 
+    /// 主动复读 SYS_STATE；与所有设备命令共用同一串行队列，不以通知缓存代替本次读取。
+    public func readSystemState() async throws -> GrinderSystemState {
+        let transport = self.transport
+        let state = try await serial {
+            let data = try await transport.read(.systemState)
+            guard let state = GrinderSystemState(notificationData: data) else {
+                throw GrinderControllerError.systemStateUnavailable
+            }
+            return state
+        }
+        snapshot.state = state
+        return state
+    }
+
     /// §5.2 设置研磨度：写目标值，带响应写成功后写 BOOT_SIGN=5。两步作为一个串行单元。
     public func setGrindSetting(_ value: UInt16) async throws {
         let target = try validated(value, for: .targetAngle)

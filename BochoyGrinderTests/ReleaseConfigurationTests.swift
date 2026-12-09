@@ -5,12 +5,12 @@ final class ReleaseConfigurationTests: XCTestCase {
         XCTAssertEqual(Bundle.main.bundleIdentifier, "com.yanglinkui.bochoy.grinder")
     }
 
-    func test_testFlightRelease_marketingVersionIsZeroPointEightFive() {
-        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, "0.8.5")
+    func test_testFlightRelease_marketingVersionIsOnePointZero() {
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, "1.0")
     }
 
-    func test_testFlightRelease_buildNumberIsFour() {
-        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String, "4")
+    func test_testFlightRelease_buildNumberIsFive() {
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String, "5")
     }
 
     func test_nativeLaunchMetadata_isIncludedInAppBundle() throws {

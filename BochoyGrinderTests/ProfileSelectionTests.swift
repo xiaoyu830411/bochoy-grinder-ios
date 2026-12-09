@@ -42,6 +42,18 @@ final class ProfileSelectionTests: XCTestCase {
         XCTAssertFalse(model.editState.isDirty, "切换配置后编辑区与新配置的已保存值一致")
     }
 
+    func test_selectProfile_loadsEverySavedStep() {
+        let other = makeProfile(name: "两段", drink: model.drink, grind: 20)
+        other.steps = [
+            GrindStep(grind: 20, motor: 1000, feed: 60, dose: StepDose(grams: 16)),
+            GrindStep(grind: 50, motor: 1200, feed: 70, dose: StepDose(grams: 22))
+        ]
+
+        model.selectProfile(other, drink: model.drink)
+
+        XCTAssertEqual(model.editState.editingStepPlan.steps, other.steps)
+    }
+
     func test_saveConfig_writesToSelectedProfile_notPrevious() throws {
         let other = makeProfile(name: "深烘", drink: model.drink, grind: 500)
         let previous: GrindProfile = model.profile
@@ -52,6 +64,18 @@ final class ProfileSelectionTests: XCTestCase {
 
         XCTAssertEqual(other.grind, 555)
         XCTAssertEqual(previous.grind, 830, "上一个配置不被误写")
+    }
+
+    func test_saveConfig_writesEveryEditingStep() {
+        let other = makeProfile(name: "两段", drink: model.drink, grind: 20)
+        model.selectProfile(other, drink: model.drink)
+        let second = GrindStep(grind: 50, motor: 1200, feed: 70, dose: StepDose(grams: 22))
+        model.editState.editingStepPlan.appendStep()
+        model.editState.editingStepPlan.updateStep(second, at: 1)
+
+        model.saveConfig()
+
+        XCTAssertEqual(other.steps, [GrindStep(grind: 20, motor: 1000, feed: 60, dose: StepDose(grams: 16)), second])
     }
 
     func test_selectProfile_updatesSessionContext() {
@@ -119,6 +143,30 @@ final class ProfileSelectionTests: XCTestCase {
         XCTAssertEqual(realModel.profile.id, profile.id)
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<Drink>()), 1)
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<GrindProfile>()), 1)
+    }
+
+    func test_init_existingMultiStepProfile_loadsEverySavedStep() throws {
+        let existing = try ModelContainer(
+            for: Drink.self, GrindProfile.self, GrindRecord.self, Bean.self, Grinder.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = ModelContext(existing)
+        let drink = Drink(name: "我的饮品", type: .other, sortOrder: 0)
+        let profile = GrindProfile(
+            name: "我的配置", drinkId: drink.id, beanIds: [], grinderId: nil,
+            dose: 18, grind: 20, motor: 1000, feed: 60
+        )
+        profile.steps = [
+            GrindStep(grind: 20, motor: 1000, feed: 60, dose: StepDose(grams: 18)),
+            GrindStep(grind: 50, motor: 1200, feed: 70, dose: StepDose(grams: 22))
+        ]
+        context.insert(drink)
+        context.insert(profile)
+        try context.save()
+
+        let realModel = AppModel(mode: .real, container: existing)
+
+        XCTAssertEqual(realModel.editState.editingStepPlan.steps, profile.steps)
     }
 
     func test_saveConfig_preservesLegacyLocalCountdownWithoutNormalizing() {

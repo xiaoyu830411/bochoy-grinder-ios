@@ -98,6 +98,7 @@ final class AppModel {
     private var intentionalDisconnects: Set<UUID> = []
     private var isInForeground = true
     private var demoDevice: DemoGrinderDevice?
+    private let multiStepDelay = MultiStepTiming.nextStepDelay(arguments: CommandLine.arguments)
     private var scanTask: Task<Void, Never>?
     private(set) var drink: Drink!
     private(set) var profile: GrindProfile!
@@ -128,7 +129,8 @@ final class AppModel {
                             referenceDose: config.referenceDose
                         )
                     },
-                    controlPreferences: controlPreferences, diagnostics: diagnostics
+                    controlPreferences: controlPreferences, diagnostics: diagnostics,
+                    stepDelay: multiStepDelay
                 )
                 transports[grinderID] = sessionTransport
             }
@@ -138,14 +140,13 @@ final class AppModel {
             connections[grinderID]?.deviceName = selectedName
             nameBox.value = selectedName
         }
-        editState = GrindProfileEditState(
-            savedParameters: GrindParameters(
-                grind: UInt16(newProfile.grind),
-                motor: UInt16(newProfile.motor),
-                feed: UInt16(newProfile.feed)
-            ),
-            savedDose: newProfile.dose
+        let firstStep = GrindStep(
+            grind: UInt16(newProfile.grind),
+            motor: UInt16(newProfile.motor),
+            feed: UInt16(newProfile.feed)
         )
+        let stepPlan = GrindStepPlan(steps: newProfile.steps) ?? GrindStepPlan(first: firstStep)
+        editState = GrindProfileEditState(savedStepPlan: stepPlan, savedDose: newProfile.dose)
         refreshSessionConfig()
     }
 
@@ -352,7 +353,8 @@ final class AppModel {
                     referenceDose: config.referenceDose
                 )
             },
-            controlPreferences: controlPreferences, diagnostics: diagnostics
+            controlPreferences: controlPreferences, diagnostics: diagnostics,
+            stepDelay: multiStepDelay
         )
         try await withConnectionTimeout(connectionTimeout, id: id, transport: sessionTransport) {
             try await session.connect()
@@ -510,12 +512,15 @@ final class AppModel {
             profile = selection?.1
             let selectedProfile = selection?.1
             let suggestion = LibraryStore.defaultParameters()
+            let fallbackStep = GrindStep(
+                grind: UInt16(selectedProfile?.grind ?? suggestion.grind),
+                motor: UInt16(selectedProfile?.motor ?? suggestion.motor),
+                feed: UInt16(selectedProfile?.feed ?? suggestion.feed)
+            )
+            let initialStepPlan = selectedProfile.flatMap { GrindStepPlan(steps: $0.steps) }
+                ?? GrindStepPlan(first: fallbackStep)
             editState = GrindProfileEditState(
-                savedParameters: GrindParameters(
-                    grind: UInt16(selectedProfile?.grind ?? suggestion.grind),
-                    motor: UInt16(selectedProfile?.motor ?? suggestion.motor),
-                    feed: UInt16(selectedProfile?.feed ?? suggestion.feed)
-                ),
+                savedStepPlan: initialStepPlan,
                 savedDose: selectedProfile?.dose ?? suggestion.dose
             )
         } catch {
@@ -538,7 +543,8 @@ final class AppModel {
                     referenceDose: session.referenceDose
                 )
             },
-            controlPreferences: preferences, diagnostics: diagnostics
+            controlPreferences: preferences, diagnostics: diagnostics,
+            stepDelay: multiStepDelay
         )
         observeQuickCapture(coordinator)
         if mode == .demo,
@@ -560,9 +566,7 @@ final class AppModel {
     func saveConfig() {
         guard let profile else { return }
         editState.save()
-        profile.grind = Int(editState.savedParameters.grind)
-        profile.motor = Int(editState.savedParameters.motor)
-        profile.feed = Int(editState.savedParameters.feed)
+        profile.steps = editState.savedStepPlan.steps
         profile.dose = editState.savedDose
         try? context.save()
         refreshSessionConfig()
@@ -693,7 +697,8 @@ final class AppModel {
                             referenceDose: config.referenceDose
                         )
                     },
-                    controlPreferences: controlPreferences, diagnostics: diagnostics
+                    controlPreferences: controlPreferences, diagnostics: diagnostics,
+                    stepDelay: multiStepDelay
                 )
             }
             try await session.connect()

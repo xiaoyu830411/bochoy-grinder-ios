@@ -4,6 +4,7 @@ import SwiftData
 /// 记录页（原型标题补记入口 + 全部/待补分段筛选 + 记录卡片）。
 struct RecordsView: View {
 
+    let isRecordingEnabled: Bool
     @Binding var openedRecord: GrindRecord?
     @Environment(\.appLanguage) private var appLanguage
     @Query(sort: \GrindRecord.startedAt, order: .reverse)
@@ -18,15 +19,29 @@ struct RecordsView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 LargeTitle("tab.records", trailing: AnyView(
-                    Button { showReconcile = true } label: {
-                        Text("record.add")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(Theme.accentDark)
-                            .frame(minWidth: 52, minHeight: 52)
+                    Group {
+                        if isRecordingEnabled {
+                            Button { showReconcile = true } label: {
+                                Text("record.add")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(Theme.accentDark)
+                                    .frame(minWidth: 52, minHeight: 52)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .buttonStyle(.plain)
                 ))
                 .padding(.horizontal, 22)
+
+                if !isRecordingEnabled {
+                    Text("records.disabled")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 22)
+                        .padding(.bottom, 12)
+                        .accessibilityIdentifier("records.disabled.notice")
+                }
 
                 HStack(spacing: 4) {
                     RecordFilterButton(
@@ -62,7 +77,7 @@ struct RecordsView: View {
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .overlay {
-                    if visibleRecords.isEmpty {
+                    if visibleRecords.isEmpty && isRecordingEnabled {
                         PrototypeEmptyState(
                             icon: "clock",
                             titleKey: filter == .all ? "record.empty.title" : "records.noPending.title",
@@ -118,6 +133,10 @@ private struct RecordCard: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.muted)
                 Spacer()
+                if record.runStatus == .incomplete {
+                    SoftBadge(titleKey: "record.incomplete", warm: true)
+                        .accessibilityIdentifier("record.incomplete.badge")
+                }
                 if record.pending {
                     SoftBadge(titleKey: "record.pending", warm: true)
                 } else if isCurrent {
@@ -142,6 +161,10 @@ private struct RecordCard: View {
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.muted)
                     }
+                }
+                if record.plannedStepCount > 1 {
+                    SoftBadge(titleKey: "record.executedSteps \(record.stepSnapshots.count) \(record.plannedStepCount)")
+                        .accessibilityIdentifier("record.stepCount.badge")
                 }
                 Spacer()
                 if let rating = record.rating {

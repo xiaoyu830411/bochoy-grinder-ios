@@ -37,16 +37,29 @@ struct ReconcileFormView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(15)
                         .cardStyle()
+                        .accessibilityIdentifier("record.drink.picker")
 
                         Picker("record.config", selection: $profile) {
                             Text("record.select").tag(GrindProfile?.none)
-                            ForEach(profilesForDrink) { profile in Text(profile.name).tag(GrindProfile?.some(profile)) }
+                            ForEach(profilesForDrink) { profile in
+                                Text(profile.name)
+                                    .tag(GrindProfile?.some(profile))
+                                    .selectionDisabled(profile.steps.count > 1)
+                            }
                         }
                         .pickerStyle(.menu)
                         .disabled(drink == nil)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(15)
                         .cardStyle()
+                        .accessibilityIdentifier("record.config.picker")
+
+                        if profilesForDrink.contains(where: { $0.steps.count > 1 }) {
+                            Text("record.multiStepManualHint")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.muted)
+                                .accessibilityIdentifier("record.multiStepManualHint")
+                        }
                     }
 
                     VStack(spacing: 4) {
@@ -67,7 +80,7 @@ struct ReconcileFormView: View {
 
                     Button("action.save") { save() }
                         .buttonStyle(PrimaryButtonStyle())
-                        .disabled(profile == nil)
+                        .disabled(profile == nil || profile?.steps.count != 1)
                 }
                 .padding(22)
             }
@@ -95,11 +108,12 @@ struct ReconcileFormView: View {
             bagIds: profile.beanIds, bagNames: beanNames, grinderName: nil,
             referenceDose: profile.dose
         )
-        let record = RecordFactory.makeManualRecord(
+        guard let record = RecordFactory.makeManualRecord(
             context: context,
             parameters: GrindParameters(grind: UInt16(grind), motor: UInt16(motor), feed: UInt16(feed)),
-            startedAt: startedAt, endedAt: endedAt
-        )
+            startedAt: startedAt, endedAt: endedAt,
+            plannedStepCount: profile.steps.count
+        ) else { return }
         self.context.insert(record)
         try? self.context.save()
         dismiss()

@@ -184,6 +184,336 @@ final class PersistenceStoreTests: XCTestCase {
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<Drink>()), 1)
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<GrindProfile>()), 1)
     }
+
+    func test_legacyProfileStore_withoutStepData_lightweightMigrationPreservesSingleStep() throws {
+        let legacy = try ModelContainer(
+            for: Schema(versionedSchema: MultiStepProfileLegacySchema.self),
+            configurations: ModelConfiguration(url: storeURL)
+        )
+        let legacyContext = ModelContext(legacy)
+        legacyContext.insert(MultiStepProfileLegacySchema.GrindProfile(
+            name: "旧配置", grind: 20, motor: 1200, feed: 88
+        ))
+        try legacyContext.save()
+
+        let current = try ModelContainer(
+            for: GrindProfile.self,
+            configurations: ModelConfiguration(url: storeURL)
+        )
+        let restored = try XCTUnwrap(ModelContext(current).fetch(FetchDescriptor<GrindProfile>()).first)
+
+        XCTAssertEqual(restored.steps, [GrindStep(grind: 20, motor: 1200, feed: 88, dose: StepDose(grams: 18))])
+    }
+
+    func test_profile_multipleSteps_surviveAcrossContainerInstances() throws {
+        let first = try PersistentStore.makeContainer(at: storeURL)
+        let profile = GrindProfile(
+            name: "三明治", drinkId: nil, beanIds: [], grinderId: nil,
+            dose: 18, grind: 830, motor: 1200, feed: 88
+        )
+        let expected = [
+            GrindStep(grind: 20, motor: 1100, feed: 60),
+            GrindStep(grind: 50, motor: 1200, feed: 70),
+            GrindStep(grind: 80, motor: 1300, feed: 80)
+        ]
+        profile.steps = expected
+        let context = ModelContext(first)
+        context.insert(profile)
+        try context.save()
+
+        let second = try PersistentStore.makeContainer(at: storeURL)
+        let restored = try XCTUnwrap(ModelContext(second).fetch(FetchDescriptor<GrindProfile>()).first)
+
+        XCTAssertEqual(restored.steps, expected)
+    }
+
+    func test_legacyMultiStepProfile_sharedDoseIsCopiedToEveryExistingStep() throws {
+        let first = try PersistentStore.makeContainer(at: storeURL)
+        let profile = GrindProfile(
+            name: "旧三明治", drinkId: nil, beanIds: [], grinderId: nil,
+            dose: 18, grind: 20, motor: 1100, feed: 60
+        )
+        profile.extraStepsData = Data(#"[{"grind":50,"motor":1200,"feed":70}]"#.utf8)
+        let context = ModelContext(first)
+        context.insert(profile)
+        try context.save()
+
+        let second = try PersistentStore.makeContainer(at: storeURL)
+        let restored = try XCTUnwrap(ModelContext(second).fetch(FetchDescriptor<GrindProfile>()).first)
+
+        XCTAssertEqual(restored.steps.count, 2)
+        XCTAssertEqual(restored.steps.map(\.dose?.grams), [18, 18])
+    }
+
+    func test_explicitBlankExtraStepDose_staysBlankAcrossContainerInstances() throws {
+        let first = try PersistentStore.makeContainer(at: storeURL)
+        let profile = GrindProfile(
+            name: "空白豆重", drinkId: nil, beanIds: [], grinderId: nil,
+            dose: 18, grind: 20, motor: 1100, feed: 60
+        )
+        profile.steps = [
+            GrindStep(grind: 20, motor: 1100, feed: 60, dose: StepDose(grams: 18)),
+            GrindStep(grind: 50, motor: 1200, feed: 70, dose: StepDose(grams: nil))
+        ]
+        let context = ModelContext(first)
+        context.insert(profile)
+        try context.save()
+
+        let second = try PersistentStore.makeContainer(at: storeURL)
+        let restored = try XCTUnwrap(ModelContext(second).fetch(FetchDescriptor<GrindProfile>()).first)
+
+        XCTAssertEqual(restored.steps[0].dose?.grams, 18)
+        XCTAssertNotNil(restored.steps[1].dose)
+        XCTAssertNil(restored.steps[1].dose?.grams)
+        XCTAssertEqual(restored.dose, 18)
+    }
+
+    func test_stepsSetter_mirrorsFirstStepDose() {
+        let profile = GrindProfile(
+            name: "首段豆重", drinkId: nil, beanIds: [], grinderId: nil,
+            dose: 18, grind: 20, motor: 1100, feed: 60
+        )
+
+        profile.steps = [GrindStep(grind: 20, motor: 1100, feed: 60, dose: StepDose(grams: 20))]
+
+        XCTAssertEqual(profile.dose, 20)
+    }
+
+    func test_stepsSetter_firstStepBlankDose_clearsLegacyScalarMirror() {
+        let profile = GrindProfile(
+            name: "首段空白", drinkId: nil, beanIds: [], grinderId: nil,
+            dose: 18, grind: 20, motor: 1100, feed: 60
+        )
+
+        profile.steps = [GrindStep(grind: 20, motor: 1100, feed: 60, dose: StepDose(grams: nil))]
+
+        XCTAssertNil(profile.dose)
+    }
+
+    func test_legacyRecordStore_withoutRunData_readsAsComplete() throws {
+        let legacy = try ModelContainer(
+            for: Schema(versionedSchema: MultiStepRecordLegacySchema.self),
+            configurations: ModelConfiguration(url: storeURL)
+        )
+        let legacyContext = ModelContext(legacy)
+        legacyContext.insert(MultiStepRecordLegacySchema.GrindRecord())
+        try legacyContext.save()
+
+        let current = try ModelContainer(
+            for: GrindRecord.self,
+            configurations: ModelConfiguration(url: storeURL)
+        )
+        let restored = try XCTUnwrap(ModelContext(current).fetch(FetchDescriptor<GrindRecord>()).first)
+
+        XCTAssertEqual(restored.runStatus, .complete)
+    }
+
+    func test_legacyRecordStore_withoutPlannedStepCount_readsAsSingleStep() throws {
+        let legacy = try ModelContainer(
+            for: Schema(versionedSchema: MultiStepRecordLegacySchema.self),
+            configurations: ModelConfiguration(url: storeURL)
+        )
+        let legacyContext = ModelContext(legacy)
+        legacyContext.insert(MultiStepRecordLegacySchema.GrindRecord())
+        try legacyContext.save()
+
+        let current = try ModelContainer(
+            for: GrindRecord.self,
+            configurations: ModelConfiguration(url: storeURL)
+        )
+        let restored = try XCTUnwrap(ModelContext(current).fetch(FetchDescriptor<GrindRecord>()).first)
+
+        XCTAssertEqual(restored.plannedStepCount, 1)
+    }
+
+    func test_record_incompleteStatus_survivesAcrossContainerInstances() throws {
+        let first = try PersistentStore.makeContainer(at: storeURL)
+        let context = ModelContext(first)
+        let record = GrindRecord(
+            origin: .appSession, manuallyStopped: true,
+            startedAt: Date(timeIntervalSince1970: 1_000), endedAt: Date(timeIntervalSince1970: 1_020),
+            configId: nil, configName: "三段", drinkName: "拿铁",
+            bagIds: [], bagNames: [], grinderName: nil,
+            grind: 20, motor: 1200, feed: 88
+        )
+        record.runStatus = .incomplete
+        context.insert(record)
+        try context.save()
+
+        let second = try PersistentStore.makeContainer(at: storeURL)
+        let restored = try XCTUnwrap(ModelContext(second).fetch(FetchDescriptor<GrindRecord>()).first)
+
+        XCTAssertEqual(restored.runStatus, .incomplete)
+    }
+
+    func test_record_actualStepSnapshots_surviveAcrossContainerInstances() throws {
+        let first = try PersistentStore.makeContainer(at: storeURL)
+        let context = ModelContext(first)
+        let record = GrindRecord(
+            origin: .appSession, manuallyStopped: true,
+            startedAt: Date(timeIntervalSince1970: 1_000), endedAt: Date(timeIntervalSince1970: 1_020),
+            configId: nil, configName: "三段", drinkName: "拿铁",
+            bagIds: [], bagNames: [], grinderName: nil,
+            grind: 20, motor: 1200, feed: 88
+        )
+        let expected = [GrindStepSnapshot(
+            parameters: GrindStep(grind: 20, motor: 1200, feed: 88),
+            startedAt: Date(timeIntervalSince1970: 1_000),
+            endedAt: Date(timeIntervalSince1970: 1_020),
+            originRaw: "appInitiated", manuallyStopped: true
+        )]
+        record.stepSnapshots = expected
+        context.insert(record)
+        try context.save()
+
+        let second = try PersistentStore.makeContainer(at: storeURL)
+        let restored = try XCTUnwrap(ModelContext(second).fetch(FetchDescriptor<GrindRecord>()).first)
+
+        XCTAssertEqual(restored.stepSnapshots, expected)
+    }
+
+    func test_legacyActualStepSnapshot_withoutDoseKey_keepsDoseMarkerAbsent() throws {
+        let first = try PersistentStore.makeContainer(at: storeURL)
+        let context = ModelContext(first)
+        let record = GrindRecord(
+            origin: .appSession, manuallyStopped: false,
+            startedAt: Date(timeIntervalSince1970: 1_000), endedAt: Date(timeIntervalSince1970: 1_020),
+            configId: nil, configName: "旧多段", drinkName: "拿铁",
+            bagIds: [], bagNames: [], grinderName: nil,
+            grind: 20, motor: 1200, feed: 88
+        )
+        record.runStepsData = Data(#"[{"parameters":{"grind":20,"motor":1200,"feed":88},"startedAt":1000,"endedAt":1020,"originRaw":"appInitiated","manuallyStopped":false}]"#.utf8)
+        context.insert(record)
+        try context.save()
+
+        let second = try PersistentStore.makeContainer(at: storeURL)
+        let restored = try XCTUnwrap(ModelContext(second).fetch(FetchDescriptor<GrindRecord>()).first)
+
+        XCTAssertEqual(restored.stepSnapshots.count, 1)
+        XCTAssertNil(restored.stepSnapshots[0].parameters.dose)
+    }
+
+    func test_record_plannedStepCount_survivesAcrossContainerInstances() throws {
+        let first = try PersistentStore.makeContainer(at: storeURL)
+        let context = ModelContext(first)
+        let record = GrindRecord(
+            origin: .appSession, manuallyStopped: true,
+            startedAt: Date(timeIntervalSince1970: 1_000), endedAt: Date(timeIntervalSince1970: 1_020),
+            configId: nil, configName: "三段", drinkName: "拿铁",
+            bagIds: [], bagNames: [], grinderName: nil,
+            grind: 20, motor: 1200, feed: 88
+        )
+        record.plannedStepCount = 3
+        context.insert(record)
+        try context.save()
+
+        let second = try PersistentStore.makeContainer(at: storeURL)
+        let restored = try XCTUnwrap(ModelContext(second).fetch(FetchDescriptor<GrindRecord>()).first)
+
+        XCTAssertEqual(restored.plannedStepCount, 3)
+    }
+}
+
+private enum MultiStepRecordLegacySchema: VersionedSchema {
+    static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
+    static var models: [any PersistentModel.Type] { [GrindRecord.self] }
+
+    @Model
+    final class GrindRecord {
+        var id: UUID
+        var originRaw: String
+        var manuallyStopped: Bool
+        var startedAt: Date
+        var endedAt: Date
+        var configId: UUID?
+        var configName: String?
+        var drinkName: String?
+        var bagIds: [UUID]
+        var bagNames: [String]
+        var grinderName: String?
+        var grind: Int?
+        var motor: Int?
+        var feed: Int?
+        var localCountdownSeconds: Double?
+        var beanWeight: Double?
+        var groundWeight: Double?
+        var temperature: Double?
+        var humidity: Double?
+        var liquidWeight: Double?
+        var brewTime: Double?
+        var rating: Int?
+        var acidity: Int?
+        var sweetness: Int?
+        var bitterness: Int?
+        var astringency: Int?
+        var notes: String?
+        var pending: Bool
+
+        init() {
+            id = UUID()
+            originRaw = "appSession"
+            manuallyStopped = false
+            startedAt = Date(timeIntervalSince1970: 1_000)
+            endedAt = Date(timeIntervalSince1970: 1_020)
+            configId = nil
+            configName = "旧配置"
+            drinkName = "拿铁"
+            bagIds = []
+            bagNames = []
+            grinderName = nil
+            grind = 830
+            motor = 1200
+            feed = 88
+            localCountdownSeconds = nil
+            beanWeight = nil
+            groundWeight = nil
+            temperature = nil
+            humidity = nil
+            liquidWeight = nil
+            brewTime = nil
+            rating = nil
+            acidity = nil
+            sweetness = nil
+            bitterness = nil
+            astringency = nil
+            notes = nil
+            pending = true
+        }
+    }
+}
+
+private enum MultiStepProfileLegacySchema: VersionedSchema {
+    static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
+    static var models: [any PersistentModel.Type] { [GrindProfile.self] }
+
+    @Model
+    final class GrindProfile {
+        var id: UUID
+        var name: String
+        var drinkId: UUID?
+        var beanIds: [UUID]
+        var grinderId: UUID?
+        var dose: Double?
+        var grind: Int
+        var motor: Int
+        var feed: Int
+        var localCountdownSeconds: Double?
+        var createdAt: Date
+
+        init(name: String, grind: Int, motor: Int, feed: Int) {
+            id = UUID()
+            self.name = name
+            drinkId = nil
+            beanIds = []
+            grinderId = nil
+            dose = 18
+            self.grind = grind
+            self.motor = motor
+            self.feed = feed
+            localCountdownSeconds = nil
+            createdAt = Date()
+        }
+    }
 }
 
 /// 本轮之前的饮品表结构，用于验证新增可选图标字段可轻量迁移。

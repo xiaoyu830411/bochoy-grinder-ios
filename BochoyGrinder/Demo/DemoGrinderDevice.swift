@@ -1,6 +1,28 @@
 import Foundation
 import GrinderBLE
 
+struct DemoGrinderConfiguration: Sendable {
+    var sessionDuration: Duration = .seconds(8)
+    var physicalSessionDuration: Duration = .seconds(2)
+    var startsSecondStepFromPhysicalButton = false
+    var interruptsFirstMultiStepWait = false
+
+    static func make(arguments: [String]) -> Self {
+        var configuration = Self()
+        if arguments.contains("-ui-testing-multi-step-fast") {
+            configuration.sessionDuration = .seconds(2)
+            configuration.physicalSessionDuration = .seconds(2)
+        }
+        configuration.startsSecondStepFromPhysicalButton = arguments.contains(
+            "-ui-testing-multi-physical-second-step"
+        )
+        configuration.interruptsFirstMultiStepWait = arguments.contains(
+            "-ui-testing-multi-interrupt-wait"
+        )
+        return configuration
+    }
+}
+
 /// 演示设备：让 FakeTransport 表现得像一台真磨豆机。
 /// - TF_ANGLE → BOOT=5：应用目标研磨度，电机调整期间 SYS=1，结束后回 SYS=0
 /// - MT_RPM / XD_RPM：寄存器更新
@@ -10,6 +32,7 @@ import GrinderBLE
 actor DemoGrinderDevice {
 
     private let transport: FakeTransport
+    private let configuration: DemoGrinderConfiguration
     private var servo: UInt16 = 0
     private var motor: UInt16 = 0
     private var feed: UInt16 = 0
@@ -17,11 +40,18 @@ actor DemoGrinderDevice {
     private var systemState: UInt16 = 0
     private var adjustmentEndTask: Task<Void, Never>?
     private var sessionEndTask: Task<Void, Never>?
+    private var waitInterruptionTask: Task<Void, Never>?
+    private var didInterruptFirstMultiStepWait = false
+    private var completedParameterAdjustments = 0
     private var failNextSend = CommandLine.arguments.contains("-ui-testing-send-failure-once")
     private var physicalStartAfterSend = CommandLine.arguments.contains("-ui-testing-physical-start-after-send")
 
-    init(transport: FakeTransport) {
+    init(
+        transport: FakeTransport,
+        configuration: DemoGrinderConfiguration = .make(arguments: CommandLine.arguments)
+    ) {
         self.transport = transport
+        self.configuration = configuration
         Task {
             await transport.setOnWrite { [weak self] characteristic, value in
                 await self?.handle(characteristic, value)
@@ -41,6 +71,7 @@ actor DemoGrinderDevice {
         case (.targetAngle, _):
             pendingTarget = value
         case (.bootSign, 5):
+            waitInterruptionTask?.cancel()
             adjustmentEndTask?.cancel()
             servo = pendingTarget
             systemState = 1
@@ -69,16 +100,19 @@ actor DemoGrinderDevice {
                 await transport.setWriteFailures([.bootSign])
             }
         case (.bootSign, 3):
+            waitInterruptionTask?.cancel()
             sessionEndTask?.cancel()
             systemState = 1
             await syncRegisters()
             await transport.simulateNotification(characteristic: .systemState, value: 1)
             sessionEndTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                guard let duration = self?.configuration.sessionDuration else { return }
+                try? await Task.sleep(for: duration)
                 guard !Task.isCancelled else { return }
-                await self?.finishSession()
+                await self?.finishSession(allowsWaitInterruption: true)
             }
         case (.bootSign, 4):
+            waitInterruptionTask?.cancel()
             sessionEndTask?.cancel()
             await finishSession()
         default:
@@ -87,28 +121,45 @@ actor DemoGrinderDevice {
     }
 
     private func finishParameterAdjustment() async {
+        completedParameterAdjustments += 1
         systemState = 0
         await syncRegisters()
         await transport.simulateNotification(characteristic: .systemState, value: 0)
-        if physicalStartAfterSend {
+        let startsSecondStep = configuration.startsSecondStepFromPhysicalButton
+            && completedParameterAdjustments == 2
+        if physicalStartAfterSend || startsSecondStep {
             physicalStartAfterSend = false
-            systemState = 1
-            await syncRegisters()
-            await transport.simulateNotification(characteristic: .systemState, value: 1)
-            if CommandLine.arguments.contains("-ui-testing-physical-auto-finish") {
-                sessionEndTask = Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    guard !Task.isCancelled else { return }
-                    await self?.finishSession()
-                }
+            await startPhysicalSession()
+        }
+    }
+
+    private func startPhysicalSession() async {
+        sessionEndTask?.cancel()
+        systemState = 1
+        await syncRegisters()
+        await transport.simulateNotification(characteristic: .systemState, value: 1)
+        if CommandLine.arguments.contains("-ui-testing-physical-auto-finish") {
+            sessionEndTask = Task { [weak self, configuration] in
+                try? await Task.sleep(for: configuration.physicalSessionDuration)
+                guard !Task.isCancelled else { return }
+                await self?.finishSession()
             }
         }
     }
 
-    private func finishSession() async {
+    private func finishSession(allowsWaitInterruption: Bool = false) async {
         systemState = 0
         await syncRegisters()
         await transport.simulateNotification(characteristic: .systemState, value: 0)
+        if allowsWaitInterruption, configuration.interruptsFirstMultiStepWait, !didInterruptFirstMultiStepWait {
+            didInterruptFirstMultiStepWait = true
+            waitInterruptionTask?.cancel()
+            waitInterruptionTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled else { return }
+                await self?.startPhysicalSession()
+            }
+        }
     }
 
     private func syncRegisters() async {

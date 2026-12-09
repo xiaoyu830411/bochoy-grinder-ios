@@ -141,25 +141,31 @@ struct NewProfileFlowView: View {
                 SoftBadge(titleKey: "profiles.badge.new")
             }
             Text("params.hint").font(.system(size: 12)).foregroundStyle(Theme.muted)
-            ParameterRow(title: "params.grind", identifier: "parameter.grind.value", value: $flow.parameters.grind, range: 0...1500)
-            ParameterRow(title: "params.motor", identifier: "parameter.motor.value", value: $flow.parameters.motor, range: 0...1500)
-            ParameterRow(title: "params.feed", identifier: "parameter.feed.value", value: $flow.parameters.feed, range: 0...150)
-            HStack(spacing: 12) {
-                Image(systemName: "scalemass").foregroundStyle(Theme.accent)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("params.dose").font(.system(size: 14, weight: .semibold))
-                    Text("params.dose.saved").font(.system(size: 11)).foregroundStyle(Theme.muted)
-                }
-                Spacer()
-                TextField("", value: $flow.dose, format: .number)
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 70)
-                    .font(.system(size: 24, weight: .bold))
-                Text("g").foregroundStyle(Theme.muted)
+            GrindStepFields(step: $flow.stepPlan.step(at: 0), index: 0, totalCount: flow.stepPlan.steps.count) {
+                flow.stepPlan.removeStep(at: 0)
             }
-            .padding(16)
-            .cardStyle()
+            if flow.stepPlan.steps.count > 1 {
+                ForEach(1..<flow.stepPlan.steps.count, id: \.self) { index in
+                    GrindStepFields(
+                        step: $flow.stepPlan.step(at: index), index: index, totalCount: flow.stepPlan.steps.count
+                    ) {
+                        flow.stepPlan.removeStep(at: index)
+                    }
+                }
+            }
+            Button {
+                flow.stepPlan.appendStep()
+            } label: {
+                Label("params.addStep", systemImage: "plus")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.accentDark)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 13))
+                    .overlay(RoundedRectangle(cornerRadius: 13).stroke(Theme.line))
+            }
+            .buttonStyle(.plain)
+            .disabled(flow.stepPlan.steps.count >= GrindStepPlan.maximumStepCount)
+            .accessibilityIdentifier("parameter.step.add")
             Button {
                 store.addProfile(flow.draft, to: drink)
                 dismiss()

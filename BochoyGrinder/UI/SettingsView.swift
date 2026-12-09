@@ -85,6 +85,31 @@ struct SettingsView: View {
                     }
 
                     Section {
+                        Toggle(isOn: Binding(
+                            get: { model.controlPreferences.isRecordingEnabled },
+                            set: { model.controlPreferences.isRecordingEnabled = $0 }
+                        )) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("settings.recordNewGrinds")
+                                    .font(.system(size: 14, weight: .semibold))
+                                Text("settings.recordNewGrinds.hint")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Theme.muted)
+                            }
+                        }
+                        .tint(Theme.accent)
+                        .accessibilityIdentifier("settings.recording.toggle")
+                        .listRowBackground(Theme.bg)
+                        .listRowSeparatorTint(Theme.line)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 22, bottom: 8, trailing: 22))
+                    } header: {
+                        Text("settings.records")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+                            .textCase(nil)
+                    }
+
+                    Section {
                         Picker("settings.language", selection: Binding(
                             get: { model.appLanguage },
                             set: { model.appLanguage = $0 }

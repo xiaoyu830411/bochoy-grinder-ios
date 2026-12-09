@@ -38,6 +38,25 @@ final class Drink {
     }
 }
 
+struct StepDose: Codable, Equatable, Sendable {
+    var grams: Double?
+}
+
+struct GrindStep: Codable, Equatable, Sendable {
+    var grind: UInt16
+    var motor: UInt16
+    var feed: UInt16
+    var dose: StepDose? = StepDose(grams: nil)
+}
+
+struct GrindStepSnapshot: Codable, Equatable, Sendable {
+    var parameters: GrindStep
+    var startedAt: Date
+    var endedAt: Date
+    var originRaw: String
+    var manuallyStopped: Bool
+}
+
 @Model
 final class GrindProfile {
     var id: UUID
@@ -50,6 +69,7 @@ final class GrindProfile {
     var grind: Int
     var motor: Int
     var feed: Int
+    var extraStepsData: Data?
     /// 仅为兼容旧 SwiftData 数据保留；不再编辑、展示或写入新值（ADR 0009）。
     var localCountdownSeconds: Double?
     var createdAt: Date
@@ -68,8 +88,36 @@ final class GrindProfile {
         self.grind = grind
         self.motor = motor
         self.feed = feed
+        self.extraStepsData = nil
         self.localCountdownSeconds = localCountdownSeconds
         self.createdAt = Date()
+    }
+
+    var steps: [GrindStep] {
+        get {
+            let first = GrindStep(
+                grind: UInt16(grind), motor: UInt16(motor), feed: UInt16(feed),
+                dose: StepDose(grams: dose)
+            )
+            guard let extraStepsData else { return [first] }
+            let decoded = (try? JSONDecoder().decode([GrindStep].self, from: extraStepsData)) ?? []
+            let extras = decoded.map { step in
+                guard step.dose == nil else { return step }
+                var migrated = step
+                migrated.dose = StepDose(grams: dose)
+                return migrated
+            }
+            return [first] + extras
+        }
+        set {
+            guard let first = newValue.first else { return }
+            grind = Int(first.grind)
+            motor = Int(first.motor)
+            feed = Int(first.feed)
+            dose = first.dose?.grams
+            let extras = Array(newValue.dropFirst())
+            extraStepsData = extras.isEmpty ? nil : try? JSONEncoder().encode(extras)
+        }
     }
 }
 
@@ -80,6 +128,11 @@ enum RecordOrigin: String, Sendable {
     case manualReconciliation
 }
 
+enum GrindRunStatus: String, Sendable {
+    case complete
+    case incomplete
+}
+
 @Model
 final class GrindRecord {
     var id: UUID
@@ -87,6 +140,9 @@ final class GrindRecord {
     var manuallyStopped: Bool
     var startedAt: Date
     var endedAt: Date
+    var runStatusRaw: String?
+    var runStepsData: Data?
+    var plannedStepCountRaw: Int?
 
     // 快照：删除源实体后记录完整保留（ADR 0006）
     var configId: UUID?
@@ -131,6 +187,9 @@ final class GrindRecord {
         self.manuallyStopped = manuallyStopped
         self.startedAt = startedAt
         self.endedAt = endedAt
+        self.runStatusRaw = nil
+        self.runStepsData = nil
+        self.plannedStepCountRaw = nil
         self.configId = configId
         self.configName = configName
         self.drinkName = drinkName
@@ -142,6 +201,26 @@ final class GrindRecord {
         self.feed = feed
         self.localCountdownSeconds = localCountdownSeconds
         self.pending = true
+    }
+
+    var stepSnapshots: [GrindStepSnapshot] {
+        get {
+            guard let runStepsData else { return [] }
+            return (try? JSONDecoder().decode([GrindStepSnapshot].self, from: runStepsData)) ?? []
+        }
+        set {
+            runStepsData = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue)
+        }
+    }
+
+    var plannedStepCount: Int {
+        get { plannedStepCountRaw ?? 1 }
+        set { plannedStepCountRaw = newValue }
+    }
+
+    var runStatus: GrindRunStatus {
+        get { GrindRunStatus(rawValue: runStatusRaw ?? "") ?? .complete }
+        set { runStatusRaw = newValue.rawValue }
     }
 
     var origin: RecordOrigin {

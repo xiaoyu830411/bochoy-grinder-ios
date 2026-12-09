@@ -210,6 +210,21 @@ final class LibraryDrinkProfileTests: XCTestCase {
         XCTAssertNil(profile.localCountdownSeconds)
     }
 
+    func test_addProfileFromWizard_savesEveryConfiguredStep() throws {
+        let drink = store.addDrink(name: "拿铁", type: .espresso)
+        let plan = try XCTUnwrap(GrindStepPlan(steps: [
+            GrindStep(grind: 20, motor: 1100, feed: 60, dose: StepDose(grams: 18)),
+            GrindStep(grind: 50, motor: 1200, feed: 70, dose: StepDose(grams: 22))
+        ]))
+        let draft = NewProfileDraft(
+            name: "两段", beanIDs: [], grinderID: nil, dose: 18, stepPlan: plan
+        )
+
+        let profile = store.addProfile(draft, to: drink)
+
+        XCTAssertEqual(profile.steps, plan.steps)
+    }
+
     func test_addProfileFromWizard_clampsReferenceDoseToPrototypeMaximum() {
         let drink = store.addDrink(name: "拿铁", type: .espresso)
         let draft = NewProfileDraft(
@@ -220,6 +235,38 @@ final class LibraryDrinkProfileTests: XCTestCase {
         let profile = store.addProfile(draft, to: drink)
 
         XCTAssertEqual(profile.dose, 100)
+    }
+
+    func test_addProfileFromWizard_normalizesEveryStepDoseAndPreservesBlank() throws {
+        let drink = store.addDrink(name: "拿铁", type: .espresso)
+        let plan = try XCTUnwrap(GrindStepPlan(steps: [
+            GrindStep(grind: 20, motor: 1100, feed: 60, dose: StepDose(grams: 101)),
+            GrindStep(grind: 50, motor: 1200, feed: 70, dose: StepDose(grams: 0.5)),
+            GrindStep(grind: 80, motor: 1300, feed: 80, dose: StepDose(grams: nil))
+        ]))
+        let draft = NewProfileDraft(
+            name: "三段", beanIDs: [], grinderID: nil, dose: 101, stepPlan: plan
+        )
+
+        let profile = store.addProfile(draft, to: drink)
+
+        XCTAssertEqual(profile.steps.map(\.dose?.grams), [100, 1, nil])
+        XCTAssertEqual(profile.dose, 100)
+    }
+
+    func test_addProfileFromWizard_allowsFirstStepDoseToBeBlank() throws {
+        let drink = store.addDrink(name: "拿铁", type: .espresso)
+        let plan = GrindStepPlan(first: GrindStep(
+            grind: 20, motor: 1100, feed: 60, dose: StepDose(grams: nil)
+        ))
+        let draft = NewProfileDraft(
+            name: "空白豆重", beanIDs: [], grinderID: nil, dose: nil, stepPlan: plan
+        )
+
+        let profile = store.addProfile(draft, to: drink)
+
+        XCTAssertNil(profile.dose)
+        XCTAssertEqual(profile.steps[0].dose, StepDose(grams: nil))
     }
 
     func test_linkBean_noDuplicates_orderPreserved() {
