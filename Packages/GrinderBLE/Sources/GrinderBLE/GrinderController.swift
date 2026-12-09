@@ -153,10 +153,10 @@ public actor GrinderController {
         }
     }
 
-    /// DECISIONS.md §4：完整下发后回读 `SERVO_ANGLE / MT_RPM / XD_RPM` 与目标值比对，
-    /// 全部一致才算发送成功；任一不一致抛 `notInPlace`（UI 显示"未到位"，不得解锁启动）。
-    /// 写与回读是同一个串行单元，防止其他命令在两次操作之间改变设备状态。
-    public func pushAllAndVerify(
+    /// 主动预检已知空闲后完整下发四项写操作，并登记刀盘调整回调。
+    /// 写入后不在调整过程中轮询参数；真实空闲到达后由 `verifyParameters` 做最终单次校验。
+    /// 预检与四项写入是同一个串行单元，防止其他命令插入两次研磨度写操作之间。
+    public func pushAllForAdjustment(
         grind: UInt16, motor: UInt16, feed: UInt16,
         onParameterAdjustment: (@Sendable () async -> Void)? = nil,
         onParameterAdjustmentCancelled: (@Sendable () async -> Void)? = nil
@@ -180,39 +180,6 @@ public actor GrinderController {
                 }
                 try await transport.writeWithResponse(motorData, to: .motorRPM)
                 try await transport.writeWithResponse(feedData, to: .feedRPM)
-                let clock = ContinuousClock()
-                let deadline = clock.now + .seconds(3)
-                var lastMismatch: GrinderControllerError?
-                while true {
-                    if let lastMismatch {
-                        let remaining = deadline - clock.now
-                        guard remaining > .zero else { throw lastMismatch }
-                        try await Task.sleep(for: min(.milliseconds(300), remaining))
-                        if clock.now >= deadline { throw lastMismatch }
-                    }
-
-                    let servo = try await transport.read(.servoAngle)
-                    let motorRead = try await transport.read(.motorRPM)
-                    let feedRead = try await transport.read(.feedRPM)
-                    let actualServo = CrystalCodec.decode(servo)
-                    let actualMotor = CrystalCodec.decode(motorRead)
-                    let actualFeed = CrystalCodec.decode(feedRead)
-                    if actualServo == grind, actualMotor == motor, actualFeed == feed { break }
-
-                    if actualServo != grind {
-                        lastMismatch = .notInPlace(
-                            characteristic: .servoAngle, expected: grind, actual: actualServo ?? 0
-                        )
-                    } else if actualMotor != motor {
-                        lastMismatch = .notInPlace(
-                            characteristic: .motorRPM, expected: motor, actual: actualMotor ?? 0
-                        )
-                    } else {
-                        lastMismatch = .notInPlace(
-                            characteristic: .feedRPM, expected: feed, actual: actualFeed ?? 0
-                        )
-                    }
-                }
             }
             return state
         }
@@ -226,22 +193,56 @@ public actor GrinderController {
         snapshot.feed = feed
     }
 
+    /// 调整结束后的单次参数回读；三项全部一致才通过。
+    public func verifyParameters(grind: UInt16, motor: UInt16, feed: UInt16) async throws {
+        let transport = self.transport
+        let values = try await serial {
+            let servo = try await transport.read(.servoAngle)
+            let motorRead = try await transport.read(.motorRPM)
+            let feedRead = try await transport.read(.feedRPM)
+            return (
+                CrystalCodec.decode(servo), CrystalCodec.decode(motorRead), CrystalCodec.decode(feedRead)
+            )
+        }
+        if values.0 != grind {
+            throw GrinderControllerError.notInPlace(
+                characteristic: .servoAngle, expected: grind, actual: values.0 ?? 0
+            )
+        }
+        if values.1 != motor {
+            throw GrinderControllerError.notInPlace(
+                characteristic: .motorRPM, expected: motor, actual: values.1 ?? 0
+            )
+        }
+        if values.2 != feed {
+            throw GrinderControllerError.notInPlace(
+                characteristic: .feedRPM, expected: feed, actual: values.2 ?? 0
+            )
+        }
+    }
+
     /// §5.1 启动。首版仅智能启动（ADR 0003）。
     /// 状态读取和启动写入在同一串行单元内；只有读取到已知 idle 才写 BOOT_SIGN=3。
     public func start() async throws {
         let data = CrystalCodec.encode(CrystalGATT.BootCommand.smartStart.rawValue)
         let transport = self.transport
-        let state = try await serial { () throws -> GrinderSystemState? in
+        let outcome = try await serial {
+            () throws -> (state: GrinderSystemState?, writeError: Error?) in
             let stateData = try await transport.read(.systemState)
             let state = CrystalCodec.decode(stateData).map(GrinderSystemState.init(rawValue:))
             if state?.isKnownSafeIdle == true {
-                try await transport.writeWithResponse(data, to: .bootSign)
+                do {
+                    try await transport.writeWithResponse(data, to: .bootSign)
+                } catch {
+                    return (state, error)
+                }
             }
-            return state
+            return (state, nil)
         }
-        snapshot.state = state
-        guard state?.isKnownSafeIdle == true else {
-            throw GrinderControllerError.unsafeStartState(state)
+        snapshot.state = outcome.state
+        if let writeError = outcome.writeError { throw writeError }
+        guard outcome.state?.isKnownSafeIdle == true else {
+            throw GrinderControllerError.unsafeStartState(outcome.state)
         }
     }
 

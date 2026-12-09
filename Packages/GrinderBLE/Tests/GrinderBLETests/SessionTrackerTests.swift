@@ -144,6 +144,25 @@ final class SessionTrackerTests: XCTestCase {
         ])
     }
 
+    func test_parameterAdjustmentCompletionFromActiveRead_clearsContextBeforeNextPhysicalSession() async throws {
+        let (tracker, fake, _, collector) = await makeSUT()
+        await tracker.markParameterAdjustment()
+
+        let completed = await tracker.completeParameterAdjustmentFromActiveRead()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+
+        XCTAssertTrue(completed)
+        let events = await collector.current()
+        XCTAssertEqual(events.map { event in
+            switch event {
+            case .parameterAdjustmentCompleted: return "adjustmentCompleted"
+            case .sessionStarted(let origin, _): return "sessionStarted:\(origin.rawValue)"
+            default: return "other"
+            }
+        }, ["adjustmentCompleted", "sessionStarted:physicalButton"])
+    }
+
     func test_cancelParameterAdjustmentBeforeStart_allowsNextPhysicalSession() async throws {
         let (tracker, fake, _, collector) = await makeSUT()
         await tracker.markParameterAdjustment()
@@ -157,6 +176,27 @@ final class SessionTrackerTests: XCTestCase {
             return XCTFail("取消未开始的调整后，下一次运行应识别为物理磨豆")
         }
         XCTAssertEqual(origin, .physicalButton)
+    }
+
+    func test_cancelParameterAdjustmentAfterStart_allowsNextPhysicalSession() async throws {
+        let (tracker, fake, _, collector) = await makeSUT()
+        await tracker.markParameterAdjustment()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+
+        let cancelled = await tracker.cancelParameterAdjustment()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+
+        XCTAssertTrue(cancelled, "异常中断已开始调整后，也必须清除旧上下文")
+        let events = await collector.current()
+        XCTAssertEqual(events.map { event in
+            switch event {
+            case .sessionStarted(let origin, _): return "sessionStarted:\(origin.rawValue)"
+            case .parameterAdjustmentStarted: return "adjustmentStarted"
+            default: return "other"
+            }
+        }, ["adjustmentStarted", "sessionStarted:physicalButton"])
     }
 
     // MARK: - 手动停止

@@ -62,7 +62,7 @@ final class GrindSessionCoordinator {
     }
     private var pushedContext: RecordFactory.ConfigContext?
     private var parameterAdjustmentInProgress = false
-    private var parameterAdjustmentVerified = false
+    private var parameterWritesCompleted = false
     private var physicalGrinderName: String?
     var isPhysicalSessionActive: Bool {
         guard isConnected, systemState == .grinding, !parameterAdjustmentInProgress else { return false }
@@ -75,6 +75,8 @@ final class GrindSessionCoordinator {
     private var eventsTask: Task<Void, Never>?
     private var stateTask: Task<Void, Never>?
     private var nextStepTask: Task<Void, Never>?
+    private var parameterStateTask: Task<Void, Never>?
+    private var parameterSyncGeneration = 0
     private var nextStepGeneration = 0
 
     private(set) var phase: Phase = .idle
@@ -84,13 +86,13 @@ final class GrindSessionCoordinator {
     var hasVerifiedParameters: Bool {
         switch phase {
         case .readyToStart, .starting: true
-        case .sending: parameterAdjustmentVerified
+        case .sending: false
         case .idle, .awaitingSync, .grinding, .completedWithoutRecord, .failure: false
         }
     }
-    /// 参数已经回读一致，但 BOOT_SIGN=5 的电机调整尚未回到空闲。
+    /// 本次 BOOT_SIGN=5 已登记后，整个写入、等待和最终校验阶段都属于刀盘调整。
     var isParameterAdjusting: Bool {
-        if case .sending = phase { return parameterAdjustmentInProgress && parameterAdjustmentVerified }
+        if case .sending = phase { return parameterAdjustmentInProgress }
         return false
     }
     var isReadyForStart: Bool {
@@ -162,12 +164,15 @@ final class GrindSessionCoordinator {
             return
         }
         if case .grinding = phase { return }
+        parameterSyncGeneration += 1
+        let generation = parameterSyncGeneration
+        parameterStateTask?.cancel()
         phase = .sending
-        parameterAdjustmentVerified = false
+        parameterWritesCompleted = false
         pushedParameters = parameters
         if multiStepRun == nil { pushedContext = currentContext() }
         do {
-            try await controller.pushAllAndVerify(
+            try await controller.pushAllForAdjustment(
                 grind: parameters.grind, motor: parameters.motor, feed: parameters.feed,
                 onParameterAdjustment: { [weak self, tracker] in
                     await self?.beginParameterAdjustment()
@@ -180,14 +185,16 @@ final class GrindSessionCoordinator {
                 }
             )
             await diagnostics?.log(.info, category: "COMMAND", message: "parametersSent")
-            parameterAdjustmentVerified = true
-            guard case .sending = phase else { return }
+            guard generation == parameterSyncGeneration, case .sending = phase else { return }
+            parameterWritesCompleted = true
             if !parameterAdjustmentInProgress {
-                phase = .readyToStart(parameters)
+                verifyFinalParameters(parameters, generation: generation)
+            } else {
+                startParameterStatePolling(generation: generation)
             }
         } catch {
-            if case .sending = phase {
-                parameterAdjustmentVerified = false
+            if generation == parameterSyncGeneration, case .sending = phase {
+                cancelParameterAdjustment()
                 if let controllerError = error as? GrinderControllerError,
                    case .unsafeParameterState(let state) = controllerError {
                     systemState = await controller.snapshot.state
@@ -207,7 +214,82 @@ final class GrindSessionCoordinator {
     }
 
     private func cancelParameterAdjustment() {
+        parameterStateTask?.cancel()
+        parameterStateTask = nil
         parameterAdjustmentInProgress = false
+        parameterWritesCompleted = false
+        Task { await tracker.cancelParameterAdjustment() }
+    }
+
+    /// 通知可能丢失；写入完成后每 300ms 主动复读真实状态，直到确认刀盘调整结束。
+    private func startParameterStatePolling(generation: Int) {
+        parameterStateTask?.cancel()
+        parameterStateTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .milliseconds(300))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled, generation == self.parameterSyncGeneration, self.isConnected,
+                      self.parameterAdjustmentInProgress, case .sending = self.phase else { return }
+                do {
+                    let state = try await self.controller.readSystemState()
+                    guard !Task.isCancelled, generation == self.parameterSyncGeneration,
+                          self.parameterAdjustmentInProgress, case .sending = self.phase else { return }
+                    self.systemState = state
+                    switch state {
+                    case .idle:
+                        _ = await self.tracker.completeParameterAdjustmentFromActiveRead()
+                        return
+                    case .grinding:
+                        continue
+                    case .unknown:
+                        await self.failParameterAdjustment("ready.statePending", generation: generation)
+                        return
+                    }
+                } catch {
+                    guard !Task.isCancelled, generation == self.parameterSyncGeneration,
+                          case .sending = self.phase else { return }
+                    await self.failParameterAdjustment("push.not.in.place", generation: generation)
+                    return
+                }
+            }
+        }
+    }
+
+    private func failParameterAdjustment(_ failureKey: String, generation: Int) async {
+        guard generation == parameterSyncGeneration, case .sending = phase else { return }
+        parameterStateTask?.cancel()
+        parameterStateTask = nil
+        _ = await tracker.cancelParameterAdjustment()
+        guard generation == parameterSyncGeneration, case .sending = phase else { return }
+        parameterAdjustmentInProgress = false
+        parameterWritesCompleted = false
+        phase = .failure(failureKey)
+    }
+
+    /// 只有真实空闲后的本次三项回读全部一致，才解锁启动。
+    private func verifyFinalParameters(_ parameters: GrindParameters, generation: Int) {
+        parameterWritesCompleted = false
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.controller.verifyParameters(
+                    grind: parameters.grind, motor: parameters.motor, feed: parameters.feed
+                )
+                guard generation == self.parameterSyncGeneration, case .sending = self.phase,
+                      self.systemState?.isKnownSafeIdle == true else { return }
+                self.phase = .readyToStart(parameters)
+            } catch {
+                guard generation == self.parameterSyncGeneration, case .sending = self.phase else { return }
+                self.phase = .failure("push.not.in.place")
+                await self.diagnostics?.log(
+                    .error, category: "COMMAND", message: "parametersFailed error=\(error.localizedDescription)"
+                )
+            }
+        }
     }
 
     func acknowledgeStartFailure() { startError = nil }
@@ -243,6 +325,15 @@ final class GrindSessionCoordinator {
     func retryPreparation() async {
         if case .awaitingContinuation = multiStepRun?.transition {
             await continueToNextStep()
+            return
+        }
+        if var run = multiStepRun, run.hasStarted, run.currentStepIndex > 0,
+           run.activeOrigin == nil, run.currentStepIndex < run.plan.steps.count,
+           isConnected, systemState == .idle {
+            run.restartWait(nextSyncAt: now().addingTimeInterval(stepDelay))
+            multiStepRun = run
+            phase = .idle
+            scheduleNextStepSynchronization()
             return
         }
         guard let parameters = pushedParameters else { return }
@@ -300,11 +391,12 @@ final class GrindSessionCoordinator {
         case .idle, .starting, .grinding, .completedWithoutRecord:
             return
         }
+        parameterSyncGeneration += 1
         pushedParameters = nil
         preparedStep = nil
         pushedContext = nil
         multiStepRun = nil
-        parameterAdjustmentVerified = false
+        cancelParameterAdjustment()
         startError = nil
         phase = .idle
     }
@@ -359,10 +451,11 @@ final class GrindSessionCoordinator {
 
     private func handleDisconnect() {
         isConnected = false
+        parameterSyncGeneration += 1
         Task { await diagnostics?.log(.warning, category: "CONNECTION", message: "disconnected") }
         systemState = nil
         parameterAdjustmentInProgress = false
-        parameterAdjustmentVerified = false
+        parameterWritesCompleted = false
         nextStepGeneration += 1
         nextStepTask?.cancel()
         nextStepTask = nil
@@ -399,6 +492,12 @@ final class GrindSessionCoordinator {
     /// 状态通知始终反映真实设备；物理运行不会因此被改写成 App 会话。
     private func updateSystemState(_ state: GrinderSystemState) {
         systemState = state
+        if case .unknown = state, case .sending = phase {
+            let generation = parameterSyncGeneration
+            Task { @MainActor [weak self] in
+                await self?.failParameterAdjustment("ready.statePending", generation: generation)
+            }
+        }
         if case .waiting = multiStepRun?.transition, state != .idle {
             interruptNextStepSynchronization()
         }
@@ -501,7 +600,7 @@ final class GrindSessionCoordinator {
                     switch phase {
                     case .awaitingSync, .sending, .failure:
                         // 未完成校验的准备工作不能沿用为下一次启动的就绪承诺。
-                        parameterAdjustmentVerified = false
+                        parameterWritesCompleted = false
                         phase = .failure("ready.resyncRequired")
                     case .idle, .readyToStart, .starting, .grinding, .completedWithoutRecord:
                         break
@@ -587,11 +686,12 @@ final class GrindSessionCoordinator {
         case .parameterAdjustmentStarted:
             break
         case .parameterAdjustmentCompleted:
+            parameterStateTask?.cancel()
+            parameterStateTask = nil
             parameterAdjustmentInProgress = false
             systemState = .idle
-            if parameterAdjustmentVerified, case .sending = phase, let parameters = pushedParameters {
-                parameterAdjustmentVerified = false
-                phase = .readyToStart(parameters)
+            if parameterWritesCompleted, case .sending = phase, let parameters = pushedParameters {
+                verifyFinalParameters(parameters, generation: parameterSyncGeneration)
             }
         }
     }

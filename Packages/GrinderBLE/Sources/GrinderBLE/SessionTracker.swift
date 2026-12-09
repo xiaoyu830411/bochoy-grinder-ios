@@ -92,11 +92,22 @@ public actor SessionTracker {
         parameterAdjustmentStarted = false
     }
 
-    /// 撤销尚未观察到电机运行的刀盘调整上下文。
+    /// 主动读取已确认空闲时，结束对应刀盘调整上下文。
+    @discardableResult
+    public func completeParameterAdjustmentFromActiveRead() -> Bool {
+        guard parameterAdjustmentInProgress else { return false }
+        parameterAdjustmentInProgress = false
+        parameterAdjustmentStarted = false
+        broadcaster.yield(.parameterAdjustmentCompleted(at: now()))
+        return true
+    }
+
+    /// 撤销刀盘调整上下文；异常中断不伪造完成事件，也不污染下一次真实磨豆。
     @discardableResult
     public func cancelParameterAdjustment() -> Bool {
-        guard parameterAdjustmentInProgress, !parameterAdjustmentStarted else { return false }
+        guard parameterAdjustmentInProgress else { return false }
         parameterAdjustmentInProgress = false
+        parameterAdjustmentStarted = false
         return true
     }
 

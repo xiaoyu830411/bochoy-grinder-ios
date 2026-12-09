@@ -127,9 +127,16 @@ actor DemoGrinderDevice {
         await transport.simulateNotification(characteristic: .systemState, value: 0)
         let startsSecondStep = configuration.startsSecondStepFromPhysicalButton
             && completedParameterAdjustments == 2
-        if physicalStartAfterSend || startsSecondStep {
+        if physicalStartAfterSend {
             physicalStartAfterSend = false
             await startPhysicalSession()
+        } else if startsSecondStep {
+            // 该场景模拟第二段最终校验完成后的机身启动，而非校验前的物理打断。
+            adjustmentEndTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+                await self?.startPhysicalSession()
+            }
         }
     }
 

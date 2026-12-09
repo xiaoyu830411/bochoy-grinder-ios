@@ -128,6 +128,27 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         }
     }
 
+    func test_firstStepRetry_synchronizesImmediatelyWithoutStepDelay() async throws {
+        let sleep = ControlledSleep()
+        let (sut, fake, _) = try makeSUT(sleep: { try await sleep.sleep($0) })
+        let plan = try makeTwoStepPlan()
+        try await sut.connect()
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 20, .motorRPM: 1100, .feedRPM: 60
+        ])
+        await fake.setWriteFailures([.targetAngle])
+        sut.beginPreparation(plan)
+        await sut.synchronizePreparedParameters()
+        XCTAssertEqual(sut.phase, .failure("push.not.in.place"))
+
+        await fake.setWriteFailures([])
+        await sut.retryPreparation()
+        try await completeParameterAdjustment(fake)
+
+        XCTAssertEqual(sut.phase, .readyToStart(plan.steps[0].parameters))
+        XCTAssertTrue(sleep.durations.isEmpty, "首段及其重试只要主动读到空闲就立即同步，不等待 3 秒")
+    }
+
     func test_firstStepCompletion_waitsThreeSecondsWithoutRecordingOrPushingNextStep() async throws {
         let sleep = ControlledSleep()
         let currentTime = Date(timeIntervalSince1970: 10_000)
@@ -735,11 +756,22 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
 
         await fake.setWriteFailures([])
         await sut.retryPreparation()
+        try await settle()
+
+        XCTAssertEqual(
+            sleep.durations, [.seconds(3), .seconds(3)],
+            "后续段写入失败后的重试也必须重新执行完整 3 秒稳定空闲闸门"
+        )
+        var operations = await fake.snapshotOps()
+        XCTAssertEqual(operations.filter { $0 == .write(.targetAngle, 50) }.count, 1)
+
+        sleep.resume()
+        try await settle()
         try await completeParameterAdjustment(fake)
 
         XCTAssertEqual(sut.phase, .readyToStart(plan.steps[1].parameters))
         XCTAssertEqual(sut.multiStepRun?.currentStepIndex, 1)
-        let operations = await fake.snapshotOps()
+        operations = await fake.snapshotOps()
         XCTAssertEqual(operations.filter { $0 == .write(.targetAngle, 50) }.count, 2)
         XCTAssertFalse(operations.contains(.write(.targetAngle, 80)))
         XCTAssertEqual(operations.filter { $0 == .write(.bootSign, 3) }.count, 1)

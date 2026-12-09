@@ -27,7 +27,9 @@ public actor FakeTransport: GATTTransport {
     private var subscribeFailures: Set<CrystalGATT.Characteristic> = []
     private var readValues: [CrystalGATT.Characteristic: UInt16] = [:]
     private var writeDelayNanos: UInt64 = 0
+    private var readDelayNanos: UInt64 = 0
     private var onWriteHandler: (@Sendable (CrystalGATT.Characteristic, UInt16) async -> Void)?
+    private var onReadHandler: (@Sendable (CrystalGATT.Characteristic) async -> Void)?
 
     public init() {}
 
@@ -51,10 +53,16 @@ public actor FakeTransport: GATTTransport {
     public func setSubscribeFailures(_ value: Set<CrystalGATT.Characteristic>) { subscribeFailures = value }
     public func setReadValues(_ value: [CrystalGATT.Characteristic: UInt16]) { readValues = value }
     public func setWriteDelayNanos(_ value: UInt64) { writeDelayNanos = value }
+    public func setReadDelayNanos(_ value: UInt64) { readDelayNanos = value }
 
     /// 写命令钩子：仅在带响应写成功后触发（模拟设备侧对命令的反应）。
     public func setOnWrite(_ handler: (@Sendable (CrystalGATT.Characteristic, UInt16) async -> Void)?) {
         onWriteHandler = handler
+    }
+
+    /// 读命令钩子：在返回寄存器值前暂停，可精确模拟慢速最终回读。
+    public func setOnRead(_ handler: (@Sendable (CrystalGATT.Characteristic) async -> Void)?) {
+        onReadHandler = handler
     }
 
     public func reset() {
@@ -64,6 +72,7 @@ public actor FakeTransport: GATTTransport {
         subscribeFailures = []
         readValues = [:]
         writeDelayNanos = 0
+        readDelayNanos = 0
         broadcaster.finish()
     }
 
@@ -81,6 +90,8 @@ public actor FakeTransport: GATTTransport {
 
     public func read(_ characteristic: CrystalGATT.Characteristic) async throws -> Data {
         ops.append(.read(characteristic))
+        if readDelayNanos > 0 { try await Task.sleep(nanoseconds: readDelayNanos) }
+        await onReadHandler?(characteristic)
         if readFailures.contains(characteristic) {
             throw TransportError(kind: .readFailed, characteristic: characteristic)
         }

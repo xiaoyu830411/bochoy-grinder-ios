@@ -1442,7 +1442,7 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
-    func test_physicalGrindingDuringPreparation_showsOnlyStatusWithoutStartControls() {
+    func test_physicalGrindingBeforeFinalVerification_showsOnlyStatusWithoutStartControls() {
         let app = XCUIApplication()
         app.launchArguments = [
             "-ui-testing-in-memory", "-ui-testing-accessibility", "-ui-testing-physical-start-after-send"
@@ -1457,7 +1457,9 @@ final class PrototypeNavigationUITests: XCTestCase {
         app.buttons["发送到磨豆机"].tap()
 
         XCTAssertTrue(app.staticTexts["磨豆中"].firstMatch.waitForExistence(timeout: 9))
-        XCTAssertTrue(app.descendants(matching: .any)["ready.parameters.complete"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["ready.parameters.pending"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["ready.parameters.complete"].exists)
+        XCTAssertFalse(app.staticTexts["同步失败"].exists, "物理运行期间只显示真实运行状态")
         XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["slide.start.track"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["slide.start.handle"].exists)
@@ -1467,7 +1469,7 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
-    func test_physicalCompletionInAppMode_restoresSlideStartWithoutQuickCapture() {
+    func test_physicalCompletionBeforeFinalVerification_requiresManualResyncWithoutQuickCapture() {
         let app = XCUIApplication()
         app.launchArguments = [
             "-ui-testing-in-memory", "-ui-testing-accessibility", "-ui-testing-physical-start-after-send",
@@ -1477,14 +1479,25 @@ final class PrototypeNavigationUITests: XCTestCase {
         sendCurrentProfile(in: app)
         XCTAssertTrue(app.staticTexts["磨豆中"].firstMatch.waitForExistence(timeout: 9))
 
-        XCTAssertTrue(app.staticTexts["第 1 段已准备好"].waitForExistence(timeout: 6))
-        XCTAssertTrue(app.buttons["slide.start.accessible"].isEnabled)
+        let retry = app.buttons["ready.retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 6))
+        XCTAssertTrue(retry.isEnabled)
+        XCTAssertTrue(app.staticTexts["同步失败"].exists)
+        XCTAssertFalse(app.staticTexts["第 1 段已准备好"].exists)
+        XCTAssertFalse(app.buttons["slide.start.accessible"].isEnabled)
         XCTAssertFalse(app.staticTexts["补录本次研磨"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+
+        retry.tap()
+
+        XCTAssertTrue(app.staticTexts["第 1 段已准备好"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.descendants(matching: .any)["ready.parameters.complete"].exists)
+        XCTAssertTrue(app.buttons["slide.start.accessible"].isEnabled)
+        XCTAssertFalse(app.staticTexts["补录本次研磨"].exists)
     }
 
     @MainActor
-    func test_physicalCompletionWithAppControlDisabled_restoresPhysicalPrompt() {
+    func test_physicalCompletionBeforeFinalVerificationWithAppControlDisabled_requiresManualResync() {
         let app = XCUIApplication()
         app.launchArguments = [
             "-ui-testing-in-memory", "-ui-testing-physical-start-after-send", "-ui-testing-physical-auto-finish"
@@ -1497,7 +1510,18 @@ final class PrototypeNavigationUITests: XCTestCase {
         sendCurrentProfile(in: app)
         XCTAssertTrue(app.staticTexts["磨豆中"].firstMatch.waitForExistence(timeout: 9))
 
+        let retry = app.buttons["ready.retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 6))
+        XCTAssertTrue(retry.isEnabled)
+        XCTAssertTrue(app.staticTexts["同步失败"].exists)
+        XCTAssertFalse(app.staticTexts["请在磨豆机上点击启动"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["slide.start.handle"].exists)
+        XCTAssertFalse(app.staticTexts["补录本次研磨"].exists)
+
+        retry.tap()
+
         XCTAssertTrue(app.staticTexts["请在磨豆机上点击启动"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.descendants(matching: .any)["ready.parameters.complete"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["slide.start.handle"].exists)
         XCTAssertFalse(app.staticTexts["补录本次研磨"].exists)
     }
@@ -1557,7 +1581,9 @@ final class PrototypeNavigationUITests: XCTestCase {
         app.buttons["发送到磨豆机"].tap()
 
         XCTAssertTrue(app.staticTexts["正在调整研磨度"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["ready.parameters.complete"].exists)
+        XCTAssertFalse(app.staticTexts["磨豆机正在忙"].exists, "BOOT=5 刀盘调整期间绝不能误报磨豆机忙碌")
+        XCTAssertTrue(app.descendants(matching: .any)["ready.parameters.pending"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["ready.parameters.complete"].exists)
         XCTAssertFalse(app.buttons["slide.start.handle"].isEnabled)
         XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
 

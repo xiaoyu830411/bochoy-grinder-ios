@@ -136,51 +136,50 @@ final class GrinderControllerTests: XCTestCase {
 
     // MARK: - 参数同步联锁：只有主动读到已知空闲才允许写入
 
-    func test_pushAllAndVerify_whenIdle_readsStateBeforeWritingParameters() async throws {
+    func test_pushAllForAdjustment_whenIdle_writesWithoutEarlyParameterReadback() async throws {
         let (sut, transport) = await makeSUT {
             await $0.setReadValues([
                 .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
             ])
         }
-        try await sut.pushAllAndVerify(grind: 830, motor: 1200, feed: 88)
+        try await sut.pushAllForAdjustment(grind: 830, motor: 1200, feed: 88)
         let ops = await transport.snapshotOps()
         XCTAssertEqual(ops, [
             .read(.systemState),
             .write(.targetAngle, 830),
             .write(.bootSign, CrystalGATT.BootCommand.applyTarget.rawValue),
             .write(.motorRPM, 1200),
-            .write(.feedRPM, 88),
-            .read(.servoAngle), .read(.motorRPM), .read(.feedRPM)
-        ])
+            .write(.feedRPM, 88)
+        ], "写入后必须等待真实空闲，再由 verifyParameters 做唯一一次最终校验")
     }
 
-    func test_pushAllAndVerify_whenGrinding_doesNotWriteParameters() async {
+    func test_pushAllForAdjustment_whenGrinding_doesNotWriteParameters() async {
         let (sut, transport) = await makeSUT {
             await $0.setReadValues([
                 .systemState: 1, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
             ])
         }
-        try? await sut.pushAllAndVerify(grind: 830, motor: 1200, feed: 88)
+        try? await sut.pushAllForAdjustment(grind: 830, motor: 1200, feed: 88)
         let ops = await transport.snapshotOps()
         XCTAssertEqual(ops, [.read(.systemState)])
     }
 
-    func test_pushAllAndVerify_whenStateUnknown_doesNotWriteParameters() async {
+    func test_pushAllForAdjustment_whenStateUnknown_doesNotWriteParameters() async {
         let (sut, transport) = await makeSUT {
             await $0.setReadValues([
                 .systemState: 2, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
             ])
         }
-        try? await sut.pushAllAndVerify(grind: 830, motor: 1200, feed: 88)
+        try? await sut.pushAllForAdjustment(grind: 830, motor: 1200, feed: 88)
         let ops = await transport.snapshotOps()
         XCTAssertEqual(ops, [.read(.systemState)])
     }
 
-    func test_pushAllAndVerify_whenStateReadFails_doesNotWriteParameters() async {
+    func test_pushAllForAdjustment_whenStateReadFails_doesNotWriteParameters() async {
         let (sut, transport) = await makeSUT {
             await $0.setReadFailures([.systemState])
         }
-        try? await sut.pushAllAndVerify(grind: 830, motor: 1200, feed: 88)
+        try? await sut.pushAllForAdjustment(grind: 830, motor: 1200, feed: 88)
         let ops = await transport.snapshotOps()
         XCTAssertEqual(ops, [.read(.systemState)])
     }
@@ -234,6 +233,20 @@ final class GrinderControllerTests: XCTestCase {
         await XCTAssertThrowsErrorAsync(try await sut.start())
         let snapshot = await sut.snapshot
         XCTAssertEqual(snapshot.state, .unknown(2))
+    }
+
+    func test_start_whenSmartStartWriteFailsAfterIdlePrecheck_updatesSnapshotToIdle() async {
+        let (sut, transport) = await makeSUT {
+            await $0.setReadValues([.systemState: 1])
+        }
+        _ = try? await sut.readSystemState()
+        await transport.setReadValues([.systemState: 0])
+        await transport.setWriteFailures([.bootSign])
+
+        await XCTAssertThrowsErrorAsync(try await sut.start())
+
+        let snapshot = await sut.snapshot
+        XCTAssertEqual(snapshot.state, .idle, "启动写失败不得抹掉本次主动读取到的真实空闲")
     }
 
     func test_start_whenStateReadFails_doesNotWriteSmartStart() async {
