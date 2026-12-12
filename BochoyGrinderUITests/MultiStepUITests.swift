@@ -118,6 +118,36 @@ final class MultiStepUITests: XCTestCase {
     }
 
     @MainActor
+    func test_structureEditing_replacesHeaderSaveAndSendWithBottomSave() {
+        let app = launchApp()
+        openDefaultProfileForStructureEditing(in: app)
+
+        let save = app.buttons["parameter.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 2))
+        XCTAssertFalse(app.buttons["发送到磨豆机"].exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "保存").count, 1)
+        XCTAssertGreaterThan(save.frame.minY, app.staticTexts["关联豆子"].frame.maxY)
+    }
+
+    @MainActor
+    func test_structureEditing_bottomSavePersistsChangesWithoutLeavingEditor() {
+        let app = launchApp()
+        openDefaultProfileForStructureEditing(in: app)
+        let grind = app.textFields["parameter.grind.value"]
+        replaceText(in: grind, with: "51")
+        let save = app.buttons["parameter.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 2))
+
+        save.tap()
+
+        XCTAssertTrue(grind.exists)
+        app.buttons["prototype.back"].tap()
+        app.cells.containing(.staticText, identifier: "拿铁标准").firstMatch.swipeLeft()
+        app.buttons["编辑"].tap()
+        XCTAssertEqual(app.textFields["parameter.grind.value"].value as? String, "51")
+    }
+
+    @MainActor
     func test_newProfileWizard_savesTwoStepsAndShowsProfileBadge() {
         let app = launchApp()
         app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
@@ -400,7 +430,11 @@ final class MultiStepUITests: XCTestCase {
         let secondDose = app.textFields["parameter.step.2.dose.value"]
         app.swipeUp()
         replaceText(in: secondDose, with: "22")
+        app.buttons["parameter.save"].tap()
+        app.buttons["prototype.back"].tap()
+        app.staticTexts["拿铁标准"].tap()
         let send = app.buttons["发送到磨豆机"]
+        XCTAssertTrue(send.waitForExistence(timeout: 3))
         send.tap()
         XCTAssertTrue(app.staticTexts["第 1 段已准备好"].waitForExistence(timeout: 9))
     }

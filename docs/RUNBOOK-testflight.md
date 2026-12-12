@@ -8,7 +8,7 @@
 
 - App：中文“菠菜研磨”／英文“Bochoy Grinder”。
 - Bundle ID：`com.yanglinkui.bochoy.grinder`。
-- 版本：`BochoyGrinder/Info.plist` 是唯一版本来源；当前发布候选为 `1.0 (6)`，TestFlight Beta 标识为 `1.0-beta.1`。原 Build 5 已 Processing 成功但从“CRYSTAL 用户测试”移除，由包含 ADR 0014 同步修正的 Build 6 取代。
+- 版本：`BochoyGrinder/Info.plist` 是唯一版本来源；当前发布候选为 `1.0 (7)`，TestFlight Beta 标识为 `1.0-beta.1`。原 Build 5 已 Processing 成功但从“CRYSTAL 用户测试”移除；Build 6 包含 ADR 0014 同步修正，Build 7 进一步明确左滑编辑只保存、直接打开发送的入口分工。
 - App Store Connect：主要语言 `zh-Hans`，SKU `bochoy-grinder-ios-001`，完全访问权限。
 - 外部群组：“CRYSTAL 用户测试”；Open to Anyone 已启用，当前上限 100。人数上限调整须单独确认生效时机，因为它也会立即影响当前旧构建。
 - Team：`XR8GH765LP`；Xcode 自动签名。临时 Admin Key 不得用于证书或描述文件。
@@ -201,7 +201,7 @@ asc --profile bochoy-app-manager builds test-notes create \
   --whats-new @file:.build/testflight/what-to-test.zh-Hans.txt
 ```
 
-What to Test 覆盖：首次安全提醒（确认前无蓝牙权限或扫描）、首次配对、参数同步、首段立即同步与后续段完整 3 秒稳定空闲、慢速刀盘调整不误报忙碌、真实空闲后的最终参数校验、App 启停与建档、禁止 App 启停、物理运行不建档、自动重连、设置内中英文切换与安全内容重看，豆子详情研磨配置卡片、新增豆子随机颜色与默认豆袋图无灰条（0.8.5 起），以及 TestFlight 截图／崩溃反馈。
+What to Test 覆盖：首次安全提醒（确认前无蓝牙权限或扫描）、首次配对、左滑编辑底部保存与直接打开发送的分工、参数同步、首段立即同步与后续段完整 3 秒稳定空闲、慢速刀盘调整不误报忙碌、真实空闲后的最终参数校验、App 启停与建档、禁止 App 启停、物理运行不建档、自动重连、设置内中英文切换与安全内容重看，豆子详情研磨配置卡片、新增豆子随机颜色与默认豆袋图无灰条（0.8.5 起），以及 TestFlight 截图／崩溃反馈。
 
 审核备注使用英文：无账号、无服务器、无 demo account；完整功能需要 CRYSTAL 硬件；列出首次 Safe Use 提醒→配对→同步→启停步骤；解释 `bluetooth-central` 只用于活跃研磨状态通知，相机照片只留本机。首次不提交视频，Apple 要求时另行取得授权。
 

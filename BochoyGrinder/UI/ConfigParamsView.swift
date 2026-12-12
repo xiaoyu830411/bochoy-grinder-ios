@@ -16,7 +16,8 @@ struct PrototypeRecordsAction: View {
     }
 }
 
-/// 参数页（原型大数字控件 + 标题旁打钩保存 + 关联豆子子页 + 发送主按钮）。
+/// 参数页（原型大数字控件 + 关联豆子子页）。
+/// 普通入口保留标题旁保存与发送主按钮；结构编辑入口只显示底部保存按钮。
 /// 数值仍使用 DECISIONS.md 确认的设备原生刻度，不套用原型旧时间参数。
 struct ConfigParamsView: View {
 
@@ -74,15 +75,17 @@ struct ConfigParamsView: View {
                         Text("params.title")
                             .font(.system(size: 28, weight: .bold))
                             .tracking(-0.6)
-                        Button { model.saveConfig() } label: {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(Theme.accent)
-                                .frame(width: 48, height: 48)
+                        if !allowsStepStructureEditing {
+                            Button { model.saveConfig() } label: {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 20, weight: .semibold))
+                                    .foregroundStyle(Theme.accent)
+                                    .frame(width: 48, height: 48)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("action.save")
+                            .disabled(model.coordinator.phase == .sending)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("action.save")
-                        .disabled(model.coordinator.phase == .sending)
                     }
                     Text("params.hint")
                         .font(.system(size: 12))
@@ -146,28 +149,38 @@ struct ConfigParamsView: View {
                     }
                     .buttonStyle(.plain)
 
-                    VStack(spacing: 10) {
-                        Button {
-                            model.coordinator.beginPreparation(model.editState.stepsToPush)
-                            showReady = true
-                        } label: {
-                            HStack(spacing: 9) {
-                                if model.coordinator.phase == .sending {
-                                    ProgressView().controlSize(.small).tint(.black)
-                                } else {
-                                    Image(systemName: "antenna.radiowaves.left.and.right")
-                                }
-                                Text(model.coordinator.phase == .sending ? "params.sending" : "action.send")
-                            }
+                    if allowsStepStructureEditing {
+                        Button { model.saveConfig() } label: {
+                            Text("action.save")
                         }
                         .buttonStyle(PrimaryButtonStyle())
-                        .disabled(!model.coordinator.isConnected || model.coordinator.phase == .sending)
+                        .disabled(model.coordinator.phase == .sending)
+                        .accessibilityIdentifier("parameter.save")
+                        .padding(.top, 4)
+                    } else {
+                        VStack(spacing: 10) {
+                            Button {
+                                model.coordinator.beginPreparation(model.editState.stepsToPush)
+                                showReady = true
+                            } label: {
+                                HStack(spacing: 9) {
+                                    if model.coordinator.phase == .sending {
+                                        ProgressView().controlSize(.small).tint(.black)
+                                    } else {
+                                        Image(systemName: "antenna.radiowaves.left.and.right")
+                                    }
+                                    Text(model.coordinator.phase == .sending ? "params.sending" : "action.send")
+                                }
+                            }
+                            .buttonStyle(PrimaryButtonStyle())
+                            .disabled(!model.coordinator.isConnected || model.coordinator.phase == .sending)
 
-                        Text(model.coordinator.isConnected ? "params.send.notice" : "state.notConnected")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.muted)
+                            Text(model.coordinator.isConnected ? "params.send.notice" : "state.notConnected")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.muted)
+                        }
+                        .padding(.top, 4)
                     }
-                    .padding(.top, 4)
                 }
                 .padding(.horizontal, 22)
                 .padding(.bottom, 30)
