@@ -9,8 +9,8 @@ final class ReleaseConfigurationTests: XCTestCase {
         XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, "1.0")
     }
 
-    func test_testFlightRelease_buildNumberIsSeven() {
-        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String, "7")
+    func test_testFlightRelease_buildNumberIsEight() {
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String, "8")
     }
 
     func test_nativeLaunchMetadata_isIncludedInAppBundle() throws {
