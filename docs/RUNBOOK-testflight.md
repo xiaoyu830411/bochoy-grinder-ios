@@ -8,7 +8,7 @@
 
 - App：中文“菠菜研磨”／英文“Bochoy Grinder”。
 - Bundle ID：`com.yanglinkui.bochoy.grinder`。
-- 版本：`BochoyGrinder/Info.plist` 是唯一版本来源；当前发布候选为 `1.0 (8)`，TestFlight Beta 标识为 `1.0-beta.1`。原 Build 5 已 Processing 成功但从“CRYSTAL 用户测试”移除；Build 6 包含 ADR 0014 同步修正，Build 7 进一步明确左滑编辑只保存、直接打开发送的入口分工。Build 8 包含 ADR 0015–0019（按需连接与命令事务恢复）、2026-12-20 真机排障修复（servoAngle ±1 容差、建连两次尝试、「重试连接」入口、扫描 raw 诊断）与 23 个缺失本地化条目补全；RUNBOOK-real-ble.md 第 34–36 项已于 2026-12-20 真机 E310 验收通过，其余旧验收项状态不变。
+- 版本：`BochoyGrinder/Info.plist` 是唯一版本来源；当前发布候选为 `1.0 (8)`，TestFlight Beta 标识为 `1.0-beta.1`。原 Build 5 已 Processing 成功但从“CRYSTAL 用户测试”移除；Build 6 包含 ADR 0014 同步修正，Build 7 进一步明确左滑编辑只保存、直接打开发送的入口分工。Build 8 包含 ADR 0015–0019（按需连接与命令事务恢复）、2026-12-20 真机排障修复（servoAngle ±1 容差、建连两次尝试、「重试连接」入口、扫描 raw 诊断）与 23 个缺失本地化条目补全；RUNBOOK-real-ble.md 第 34–36 项已于 2026-12-20 真机 E310 验收通过，其余旧验收项状态不变。Build 8 已于 2026-12-20 上传（Processing VALID）、加入既有外部群组“CRYSTAL 用户测试”并提交 Beta 审核（WAITING_FOR_REVIEW），未发送额外 tester 通知、未改动公开链接。
 - App Store Connect：主要语言 `zh-Hans`，SKU `bochoy-grinder-ios-001`，完全访问权限。
 - 外部群组：“CRYSTAL 用户测试”；Open to Anyone 已启用，当前上限 100。人数上限调整须单独确认生效时机，因为它也会立即影响当前旧构建。
 - Team：`XR8GH765LP`；Xcode 自动签名。临时 Admin Key 不得用于证书或描述文件。
