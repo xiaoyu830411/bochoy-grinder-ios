@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import GrinderBLE
 
 /// 设置页（原型深色卡片风）：可折叠设备分组、逐台连接/断开与重命名。
 struct SettingsView: View {
@@ -9,6 +10,7 @@ struct SettingsView: View {
     @Query(sort: \Grinder.createdAt) private var pairedGrinders: [Grinder]
     @State private var expanded = true
     @State private var editing: Grinder?
+    @State private var deleting: Grinder?
     @State private var showPairing = false
     @State private var diagnosticExport: DiagnosticExport?
     @State private var showSafety = false
@@ -22,8 +24,8 @@ struct SettingsView: View {
                 List {
                     Section {
                         if expanded {
-                            ForEach(Array(pairedGrinders.enumerated()), id: \.element.id) { index, grinder in
-                                grinderRow(grinder, isDefault: index == 0)
+                            ForEach(pairedGrinders) { grinder in
+                                grinderRow(grinder, isDefault: grinder.isDefault)
                             }
                             Button { showPairing = true } label: {
                                 Label("settings.pairGrinder", systemImage: "bluetooth")
@@ -154,12 +156,15 @@ struct SettingsView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                .id(pairedGrinders.map(\.id))
             }
             .background(Theme.bg.ignoresSafeArea())
             .foregroundStyle(Theme.ink)
             .accessibilityIdentifier("screen.settings")
             .navigationBarHidden(true)
-            .sheet(isPresented: $showPairing) {
+            .sheet(isPresented: $showPairing, onDismiss: {
+                model.publishDeferredProfileAssociationOffer()
+            }) {
                 GrinderPairingSheet(model: model)
             }
             .sheet(item: $editing) { grinder in
@@ -167,6 +172,9 @@ struct SettingsView: View {
                     model.renameGrinder(grinder, to: name)
                     editing = nil
                 }
+            }
+            .sheet(item: $deleting) { grinder in
+                GrinderDeletionSheet(model: model, grinder: grinder)
             }
             .sheet(isPresented: $showSafety) {
                 NavigationStack {
@@ -215,8 +223,6 @@ struct SettingsView: View {
     private func grinderRow(_ grinder: Grinder, isDefault: Bool) -> some View {
         let connected = model.isConnected(to: grinder.id)
         let connecting = model.isConnecting(to: grinder.id)
-        let usesPrimaryDemo = model.mode == .demo && pairedGrinders.count == 1
-            && pairedGrinders.first?.id == grinder.id
         return HStack(spacing: 13) {
             Image(systemName: "gearshape.2")
                 .font(.system(size: 21))
@@ -238,14 +244,12 @@ struct SettingsView: View {
                 Button(connected ? "action.disconnect" : "action.retry") {
                     if connected {
                         model.disconnectGrinder(id: grinder.id)
-                    } else if usesPrimaryDemo {
-                        model.connectGrinder()
                     } else {
                         Task { @MainActor in
                             do {
                                 try await model.connectGrinder(id: grinder.id)
                             } catch {
-                                model.connectionError = "error.connect"
+                                model.connectionError = model.connectionErrorKey(for: error)
                             }
                         }
                     }
@@ -263,9 +267,20 @@ struct SettingsView: View {
         .listRowInsets(EdgeInsets(top: 0, leading: 22, bottom: 0, trailing: 22))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) {
-                model.unpairGrinder(grinder)
+                deleting = grinder
             } label: {
-                Label("action.unbind", systemImage: "link.badge.plus")
+                Label("action.deleteGrinder", systemImage: "trash")
+            }
+            .disabled(!model.canDeleteGrinder(grinder))
+            .accessibilityLabel(Text(verbatim: "\(L10n.string("action.delete", language: model.appLanguage))\(grinder.name)"))
+            if !isDefault {
+                Button {
+                    model.setDefaultGrinder(grinder)
+                } label: {
+                    Label("settings.setDefault", systemImage: "star")
+                }
+                .tint(Theme.accent)
+                .accessibilityLabel(Text(verbatim: "\(L10n.string("settings.setDefault", language: model.appLanguage))\(grinder.name)"))
             }
             Button {
                 editing = grinder
@@ -278,9 +293,91 @@ struct SettingsView: View {
     }
 }
 
+private struct GrinderDeletionSheet: View {
+    let model: AppModel
+    let grinder: Grinder
+    @Environment(\.dismiss) private var dismiss
+    @Query private var profiles: [GrindProfile]
+    @Query(sort: \Grinder.createdAt) private var grinders: [Grinder]
+    @State private var transferTargetID: UUID?
+    @State private var replacementDefaultID: UUID?
+
+    private var remaining: [Grinder] { grinders.filter { $0.id != grinder.id } }
+    private var affectedProfiles: [GrindProfile] { profiles.filter { $0.grinderId == grinder.id } }
+    private var requiresDefaultReplacement: Bool { grinder.isDefault && remaining.count > 1 }
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Text("action.deleteGrinder")
+                .font(.system(size: 24, weight: .bold))
+                .padding(.top, 12)
+            Text(grinder.name)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+            Text("grinder.delete.note")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.muted)
+                .multilineTextAlignment(.center)
+            if !affectedProfiles.isEmpty {
+                Text("grinder.delete.profiles \(affectedProfiles.count)")
+                    .font(.system(size: 13, weight: .semibold))
+                Picker(selection: $transferTargetID) {
+                    Text("grinder.delete.keepUnassigned").tag(UUID?.none)
+                    ForEach(remaining) { candidate in
+                        Text(candidate.name).tag(UUID?.some(candidate.id))
+                    }
+                } label: {
+                    Text("grinder.delete.transfer")
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("grinder.delete.transfer.picker")
+            }
+            if requiresDefaultReplacement {
+                Picker(selection: $replacementDefaultID) {
+                    Text("grinder.delete.selectDefault").tag(UUID?.none)
+                    ForEach(remaining) { candidate in
+                        Text(candidate.name).tag(UUID?.some(candidate.id))
+                    }
+                } label: {
+                    Text("grinder.delete.newDefault")
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("grinder.delete.default.picker")
+            }
+            Button("action.deleteGrinder", role: .destructive) {
+                let destination = remaining.first { $0.id == transferTargetID }
+                let replacement = remaining.first { $0.id == replacementDefaultID }
+                dismiss()
+                Task { @MainActor in
+                    // 先退出确认 Sheet，再更新正在左滑的 List。
+                    model.deleteGrinder(
+                        grinder, transferProfilesTo: destination, replacementDefault: replacement
+                    )
+                }
+            }
+            .disabled(requiresDefaultReplacement && replacementDefaultID == nil)
+            .buttonStyle(PrimaryButtonStyle())
+            Button("action.cancel", role: .cancel) { dismiss() }
+                .buttonStyle(SecondaryButtonStyle())
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.surface.ignoresSafeArea())
+        .foregroundStyle(Theme.ink)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("grinder.delete.sheet")
+        .presentationDetents([.fraction(0.45)])
+        .prototypeSheet()
+    }
+}
+
 private struct GrinderPairingSheet: View {
     @Bindable var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @State private var pairingDeviceID: UUID?
+    @State private var pairingErrorKey: String?
+
+    private var isPairing: Bool { pairingDeviceID != nil }
 
     var body: some View {
         NavigationStack {
@@ -288,6 +385,7 @@ private struct GrinderPairingSheet: View {
                 if model.isScanning {
                     Button("action.stopScan") { model.stopScan() }
                         .buttonStyle(SecondaryButtonStyle())
+                        .disabled(isPairing)
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small).tint(Theme.accentDark)
                         Text("settings.scanning")
@@ -297,28 +395,49 @@ private struct GrinderPairingSheet: View {
                 } else {
                     Button("action.scan") { model.startScan() }
                         .buttonStyle(PrimaryButtonStyle())
+                        .disabled(isPairing)
+                }
+
+                if let pairingErrorKey {
+                    Text(LocalizedStringKey(pairingErrorKey))
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.danger)
+                        .accessibilityIdentifier("settings.pairing.error")
                 }
 
                 ScrollView {
                     LazyVStack(spacing: 12) {
                         ForEach(model.discoveredGrinders) { device in
-                            Button {
-                                model.connect(to: device)
-                                dismiss()
-                            } label: {
-                                HStack {
-                                    Image(systemName: "antenna.radiowaves.left.and.right")
-                                        .foregroundStyle(Theme.accentDark)
-                                    Text(device.name).font(.system(size: 16, weight: .semibold))
-                                    Spacer()
-                                    Text("\(device.rssi) dBm")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(Theme.muted)
+                            VStack {
+                                Button { pair(device) } label: {
+                                    HStack {
+                                        Image(systemName: "antenna.radiowaves.left.and.right")
+                                            .foregroundStyle(Theme.accentDark)
+                                        Text(device.name).font(.system(size: 16, weight: .semibold))
+                                        Spacer()
+                                        if pairingDeviceID == device.id {
+                                            ProgressView().controlSize(.small)
+                                            Text("state.connecting")
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(Theme.muted)
+                                        } else {
+                                            Text("\(device.rssi) dBm")
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(Theme.muted)
+                                        }
+                                    }
+                                    .padding(16)
+                                    .cardStyle()
                                 }
-                                .padding(16)
-                                .cardStyle()
+                                .disabled(isPairing || model.isConnected(to: device.id) || model.isConnecting(to: device.id))
+                                .accessibilityIdentifier("settings.pairing.device.\(device.name)")
+                                .accessibilityValue(
+                                    pairingDeviceID == device.id
+                                        ? L10n.string("state.connecting", language: model.appLanguage) : ""
+                                )
                             }
-                            .disabled(model.isConnected(to: device.id) || model.isConnecting(to: device.id))
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("settings.pairing.row.\(device.name)")
                         }
                     }
                 }
@@ -331,13 +450,33 @@ private struct GrinderPairingSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("action.done") { dismiss() }
+                        .disabled(isPairing)
                 }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("settings.pairing.sheet")
+            .interactiveDismissDisabled(isPairing)
             .onDisappear { model.stopScan() }
         }
         .prototypeSheet()
+    }
+
+    private func pair(_ device: DiscoveredGrinder) {
+        guard !isPairing else { return }
+        pairingDeviceID = device.id
+        pairingErrorKey = nil
+        Task { @MainActor in
+            do {
+                try await model.pairOnboarding(
+                    device, name: device.name, deferAssociationOffer: true, reportsGlobalError: false
+                )
+                pairingDeviceID = nil
+                dismiss()
+            } catch {
+                pairingDeviceID = nil
+                if !Task.isCancelled { pairingErrorKey = model.connectionErrorKey(for: error) }
+            }
+        }
     }
 }
 

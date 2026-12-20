@@ -77,6 +77,75 @@ final class SessionTrackerTests: XCTestCase {
         XCTAssertEqual(origin, .physicalButton)
     }
 
+    func test_restoredSnapshot_preservesConfirmedAppSessionStartAcrossTransports() async throws {
+        let (original, fake1, _, _) = await makeSUT()
+        await original.markAppInitiatedStart()
+        await fake1.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+
+        let snapshot = await original.captureSnapshot()
+        let fake2 = FakeTransport()
+        let restored = SessionTracker(transport: fake2, now: { Date(timeIntervalSince1970: 3_000) })
+        await restored.restoreSnapshot(snapshot)
+        await restored.start()
+        let collector = EventCollector()
+        let stream = await restored.events
+        Task {
+            for await event in stream { await collector.add(event) }
+        }
+
+        await fake2.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+
+        let events = await collector.current()
+        XCTAssertEqual(events, [
+            .sessionCompleted(SessionSummary(
+                origin: .appInitiated, manuallyStopped: false,
+                startedAt: Date(timeIntervalSince1970: 1_000),
+                endedAt: Date(timeIntervalSince1970: 3_000)
+            ))
+        ])
+    }
+
+    func test_restoredSnapshot_preservesPendingAppStartAcrossTransports() async throws {
+        let (original, _, _, _) = await makeSUT()
+        await original.markAppInitiatedStart()
+
+        let snapshot = await original.captureSnapshot()
+        let fake2 = FakeTransport()
+        let restored = SessionTracker(transport: fake2)
+        await restored.restoreSnapshot(snapshot)
+        await restored.start()
+        let collector = EventCollector()
+        let stream = await restored.events
+        Task {
+            for await event in stream { await collector.add(event) }
+        }
+
+        await fake2.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+
+        let events = await collector.current()
+        guard case .sessionStarted(let origin, _)? = events.first else {
+            return XCTFail("恢复 pending start 后应有会话开始事件")
+        }
+        XCTAssertEqual(origin, .appInitiated)
+    }
+
+    func test_pendingAppStart_activeIdleThenPhysicalStart_doesNotCreateOrClaimSession() async throws {
+        let (tracker, _, _, collector) = await makeSUT()
+        await tracker.markAppInitiatedStart()
+
+        await tracker.ingestActivelyReadState(.idle, at: Date(timeIntervalSince1970: 2_000))
+        await tracker.ingestActivelyReadState(.grinding, at: Date(timeIntervalSince1970: 3_000))
+        try await settle()
+
+        let events = await collector.current()
+        XCTAssertEqual(events, [
+            .sessionStarted(origin: .physicalButton, at: Date(timeIntervalSince1970: 3_000))
+        ])
+    }
+
     // MARK: - 物理按钮发起的研磨
 
     func test_physicalButtonSession_originIsPhysicalButton() async throws {
@@ -116,6 +185,84 @@ final class SessionTrackerTests: XCTestCase {
         ])
     }
 
+    func test_restoredSnapshot_preservesParameterAdjustmentAcrossTransports() async throws {
+        let (original, _, _, _) = await makeSUT()
+        await original.markParameterAdjustment()
+
+        let snapshot = await original.captureSnapshot()
+        let fake2 = FakeTransport()
+        let restored = SessionTracker(transport: fake2)
+        await restored.restoreSnapshot(snapshot)
+        await restored.start()
+        let collector = EventCollector()
+        let stream = await restored.events
+        Task {
+            for await event in stream { await collector.add(event) }
+        }
+
+        await fake2.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+
+        let events = await collector.current()
+        XCTAssertEqual(events.map { event in
+            switch event {
+            case .parameterAdjustmentStarted: return "adjustmentStarted"
+            case .sessionStarted(let origin, _): return "sessionStarted:\(origin.rawValue)"
+            default: return "other"
+            }
+        }, ["adjustmentStarted"])
+    }
+
+    func test_restoredSnapshot_cancelStartedAdjustment_suppressesSameRunningState() async throws {
+        let (original, fake1, _, _) = await makeSUT()
+        await original.markParameterAdjustment()
+        await fake1.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+
+        let snapshot = await original.captureSnapshot()
+        let fake2 = FakeTransport()
+        let restored = SessionTracker(transport: fake2)
+        await restored.restoreSnapshot(snapshot)
+        _ = await restored.cancelParameterAdjustment()
+        await restored.start()
+        let collector = EventCollector()
+        let stream = await restored.events
+        Task {
+            for await event in stream { await collector.add(event) }
+        }
+
+        await fake2.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+
+        let events = await collector.current()
+        XCTAssertTrue(events.isEmpty, "恢复后取消同一轮已开始的调整，持续 SYS1 不得误报物理研磨")
+    }
+
+    func test_restoredSnapshot_preservesCancelledAdjustmentRunningSuppression() async throws {
+        let (original, fake1, _, _) = await makeSUT()
+        await original.markParameterAdjustment()
+        await fake1.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        _ = await original.cancelParameterAdjustment()
+
+        let snapshot = await original.captureSnapshot()
+        let fake2 = FakeTransport()
+        let restored = SessionTracker(transport: fake2)
+        await restored.restoreSnapshot(snapshot)
+        await restored.start()
+        let collector = EventCollector()
+        let stream = await restored.events
+        Task {
+            for await event in stream { await collector.add(event) }
+        }
+
+        await fake2.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+
+        let events = await collector.current()
+        XCTAssertTrue(events.isEmpty, "跨连接恢复后，同一轮已取消调整的 SYS1 仍应被抑制")
+    }
+
     func test_parameterAdjustmentCompletion_clearsContextBeforeNextPhysicalSession() async throws {
         let (tracker, fake, clock, collector) = await makeSUT()
         await tracker.markParameterAdjustment()
@@ -142,6 +289,17 @@ final class SessionTrackerTests: XCTestCase {
                 endedAt: Date(timeIntervalSince1970: 4_000)
             ))
         ])
+    }
+
+    func test_ingestActivelyReadState_whenAdjustmentHasNotStarted_completesAdjustment() async throws {
+        let (tracker, _, _, collector) = await makeSUT()
+        await tracker.markParameterAdjustment()
+
+        await tracker.ingestActivelyReadState(.idle, at: Date(timeIntervalSince1970: 2_000))
+        try await settle()
+
+        let events = await collector.current()
+        XCTAssertEqual(events, [.parameterAdjustmentCompleted(at: Date(timeIntervalSince1970: 2_000))])
     }
 
     func test_parameterAdjustmentCompletionFromActiveRead_clearsContextBeforeNextPhysicalSession() async throws {
@@ -178,7 +336,7 @@ final class SessionTrackerTests: XCTestCase {
         XCTAssertEqual(origin, .physicalButton)
     }
 
-    func test_cancelParameterAdjustmentAfterStart_allowsNextPhysicalSession() async throws {
+    func test_cancelParameterAdjustmentAfterStart_suppressesSameAdjustmentRunningState() async throws {
         let (tracker, fake, _, collector) = await makeSUT()
         await tracker.markParameterAdjustment()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
@@ -196,7 +354,68 @@ final class SessionTrackerTests: XCTestCase {
             case .parameterAdjustmentStarted: return "adjustmentStarted"
             default: return "other"
             }
+        }, ["adjustmentStarted"], "同一轮调整的持续运行不得误报为机身研磨")
+    }
+
+    func test_cancelledAdjustment_idleThenPhysicalStart_resumesPhysicalClassification() async throws {
+        let (tracker, fake, _, collector) = await makeSUT()
+        await tracker.markParameterAdjustment()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await tracker.cancelParameterAdjustment()
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+
+        let events = await collector.current()
+        XCTAssertEqual(events.map { event in
+            switch event {
+            case .sessionStarted(let origin, _): return "sessionStarted:\(origin.rawValue)"
+            case .parameterAdjustmentStarted: return "adjustmentStarted"
+            case .parameterAdjustmentCompleted: return "adjustmentCompleted"
+            case .sessionCompleted: return "sessionCompleted"
+            }
         }, ["adjustmentStarted", "sessionStarted:physicalButton"])
+    }
+
+    func test_cancelledAdjustment_withoutIdle_appStartIsNotSuppressed() async throws {
+        let (tracker, fake, _, collector) = await makeSUT()
+        await tracker.markParameterAdjustment()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await tracker.cancelParameterAdjustment()
+
+        await tracker.markAppInitiatedStart()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+
+        let events = await collector.current()
+        guard events.count == 2, case .sessionStarted(let origin, _)? = events.last else {
+            return XCTFail("主动 App 启动不得被丢失的空闲通知吞掉：\(events)")
+        }
+        XCTAssertEqual(origin, .appInitiated)
+    }
+
+    func test_newAdjustmentCompletedFromActiveRead_clearsPreviousCancellationSuppression() async throws {
+        let (tracker, fake, _, collector) = await makeSUT()
+        await tracker.markParameterAdjustment()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await tracker.cancelParameterAdjustment()
+
+        await tracker.markParameterAdjustment()
+        let completed = await tracker.completeParameterAdjustmentFromActiveRead()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+
+        XCTAssertTrue(completed)
+        let events = await collector.current()
+        guard case .sessionStarted(let origin, _)? = events.last else {
+            return XCTFail("主动确认空闲后的下一次物理运行不得被旧调整吞掉：\(events)")
+        }
+        XCTAssertEqual(origin, .physicalButton)
     }
 
     // MARK: - 手动停止
@@ -213,6 +432,34 @@ final class SessionTrackerTests: XCTestCase {
             return XCTFail("应有完成事件")
         }
         XCTAssertTrue(summary.manuallyStopped, "手动停止也建档，但必须带标记（DECISIONS §3）")
+    }
+
+    func test_restoredSnapshot_preservesManualStopFlagAcrossTransports() async throws {
+        let (original, fake1, _, _) = await makeSUT()
+        await original.markAppInitiatedStart()
+        await fake1.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await original.markManualStopRequested()
+
+        let snapshot = await original.captureSnapshot()
+        let fake2 = FakeTransport()
+        let restored = SessionTracker(transport: fake2)
+        await restored.restoreSnapshot(snapshot)
+        await restored.start()
+        let collector = EventCollector()
+        let stream = await restored.events
+        Task {
+            for await event in stream { await collector.add(event) }
+        }
+
+        await fake2.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+
+        let events = await collector.current()
+        guard case .sessionCompleted(let summary)? = events.last else {
+            return XCTFail("恢复手动停止标记后应有完成事件")
+        }
+        XCTAssertTrue(summary.manuallyStopped)
     }
 
     // MARK: - 异常与边界

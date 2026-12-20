@@ -47,6 +47,19 @@ final class GrindProfileEditStateTests: XCTestCase {
         XCTAssertFalse(sut.isDirty)
     }
 
+    func test_save_persistsEditedGrinderAndClearsDirty() {
+        let original = UUID()
+        let replacement = UUID()
+        let sut = GrindProfileEditState(savedParameters: base, savedDose: 18, savedGrinderID: original)
+        sut.editingGrinderID = replacement
+        XCTAssertTrue(sut.isDirty)
+
+        sut.save()
+
+        XCTAssertEqual(sut.savedGrinderID, replacement)
+        XCTAssertFalse(sut.isDirty)
+    }
+
     func test_parametersToPush_returnsEditingValues_evenWhenDirty() {
         // ADR 0004：发送当前参数，不要求先保存
         let sut = makeSUT()
@@ -85,6 +98,17 @@ final class GrindProfileEditStateTests: XCTestCase {
         sut.discardChanges()
         XCTAssertEqual(sut.editingParameters.grind, 830)
         XCTAssertEqual(sut.editingDose, 18)
+        XCTAssertFalse(sut.isDirty)
+    }
+
+    func test_discardChanges_restoresSavedGrinder() {
+        let original = UUID()
+        let sut = GrindProfileEditState(savedParameters: base, savedDose: 18, savedGrinderID: original)
+        sut.editingGrinderID = UUID()
+
+        sut.discardChanges()
+
+        XCTAssertEqual(sut.editingGrinderID, original)
         XCTAssertFalse(sut.isDirty)
     }
 

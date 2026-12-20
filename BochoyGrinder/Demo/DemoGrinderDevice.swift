@@ -6,6 +6,9 @@ struct DemoGrinderConfiguration: Sendable {
     var physicalSessionDuration: Duration = .seconds(2)
     var startsSecondStepFromPhysicalButton = false
     var interruptsFirstMultiStepWait = false
+    var disconnectsAfterParameterAdjustment = false
+    var delaysFinalServoReadback = false
+    var failsAdjustmentStateReads = false
 
     static func make(arguments: [String]) -> Self {
         var configuration = Self()
@@ -18,6 +21,12 @@ struct DemoGrinderConfiguration: Sendable {
         )
         configuration.interruptsFirstMultiStepWait = arguments.contains(
             "-ui-testing-multi-interrupt-wait"
+        )
+        configuration.delaysFinalServoReadback = arguments.contains(
+            "-ui-testing-delayed-final-servo-readback"
+        )
+        configuration.failsAdjustmentStateReads = arguments.contains(
+            "-ui-testing-adjustment-state-read-failures"
         )
         return configuration
     }
@@ -43,6 +52,8 @@ actor DemoGrinderDevice {
     private var waitInterruptionTask: Task<Void, Never>?
     private var didInterruptFirstMultiStepWait = false
     private var completedParameterAdjustments = 0
+    private var adjustmentStateReadFailuresRemaining = 0
+    private var finalParameterReadFailuresRemaining = 0
     private var failNextSend = CommandLine.arguments.contains("-ui-testing-send-failure-once")
     private var physicalStartAfterSend = CommandLine.arguments.contains("-ui-testing-physical-start-after-send")
 
@@ -56,6 +67,20 @@ actor DemoGrinderDevice {
             await transport.setOnWrite { [weak self] characteristic, value in
                 await self?.handle(characteristic, value)
             }
+            await transport.setOnRead { [weak self] characteristic in
+                await self?.prepareRead(characteristic)
+            }
+        }
+    }
+
+    private func prepareRead(_ characteristic: CrystalGATT.Characteristic) async {
+        if characteristic == .systemState, adjustmentStateReadFailuresRemaining > 0 {
+            adjustmentStateReadFailuresRemaining -= 1
+            await transport.setOneShotReadFailures([.systemState])
+        }
+        if characteristic == .feedRPM, finalParameterReadFailuresRemaining > 0 {
+            finalParameterReadFailuresRemaining -= 1
+            await transport.setOneShotReadFailures([.feedRPM])
         }
     }
 
@@ -73,6 +98,7 @@ actor DemoGrinderDevice {
         case (.bootSign, 5):
             waitInterruptionTask?.cancel()
             adjustmentEndTask?.cancel()
+            adjustmentStateReadFailuresRemaining = configuration.failsAdjustmentStateReads ? 3 : 0
             servo = pendingTarget
             systemState = 1
             await syncRegisters()
@@ -92,7 +118,8 @@ actor DemoGrinderDevice {
             await syncRegisters()
             if failNextSend {
                 failNextSend = false
-                await transport.setReadFailures([.feedRPM])
+                finalParameterReadFailuresRemaining = 3
+                await transport.setReadFailures([])
             } else {
                 await transport.setReadFailures([])
             }
@@ -100,11 +127,24 @@ actor DemoGrinderDevice {
                 await transport.setWriteFailures([.bootSign])
             }
         case (.bootSign, 3):
+            if CommandLine.arguments.contains("-ui-testing-disconnect-during-start") {
+                await transport.reset()
+                return
+            }
             waitInterruptionTask?.cancel()
             sessionEndTask?.cancel()
             systemState = 1
             await syncRegisters()
+            if CommandLine.arguments.contains("-ui-testing-stop-failure") {
+                await transport.setWriteFailures([.bootSign])
+            }
             await transport.simulateNotification(characteristic: .systemState, value: 1)
+            if CommandLine.arguments.contains("-ui-testing-disconnect-during-session") {
+                Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    await self?.transport.reset()
+                }
+            }
             sessionEndTask = Task { [weak self] in
                 guard let duration = self?.configuration.sessionDuration else { return }
                 try? await Task.sleep(for: duration)
@@ -124,7 +164,17 @@ actor DemoGrinderDevice {
         completedParameterAdjustments += 1
         systemState = 0
         await syncRegisters()
+        if configuration.delaysFinalServoReadback {
+            await transport.setOneShotReadValues([.servoAngle: 0])
+        }
         await transport.simulateNotification(characteristic: .systemState, value: 0)
+        if configuration.disconnectsAfterParameterAdjustment, completedParameterAdjustments == 1 {
+            adjustmentEndTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+                await self?.transport.reset()
+            }
+        }
         let startsSecondStep = configuration.startsSecondStepFromPhysicalButton
             && completedParameterAdjustments == 2
         if physicalStartAfterSend {
@@ -158,6 +208,15 @@ actor DemoGrinderDevice {
         systemState = 0
         await syncRegisters()
         await transport.simulateNotification(characteristic: .systemState, value: 0)
+        if allowsWaitInterruption, CommandLine.arguments.contains("-ui-testing-disconnect-during-second-wait") {
+            waitInterruptionTask?.cancel()
+            waitInterruptionTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled else { return }
+                await self?.transport.reset()
+            }
+            return
+        }
         if allowsWaitInterruption, configuration.interruptsFirstMultiStepWait, !didInterruptFirstMultiStepWait {
             didInterruptFirstMultiStepWait = true
             waitInterruptionTask?.cancel()

@@ -101,12 +101,13 @@ enum BeanPhotoStore {
 }
 
 /// 磨豆机登记（CONTEXT：Grinder）：系统设备标识 + 用户命名。
-/// 删除（解绑）只移除登记，记录中的设备名快照保留。
+/// 删除只移除登记，记录中的设备名快照保留。
 @Model
 final class Grinder {
     var id: UUID // CBPeripheral.identifier
     var name: String
     var createdAt: Date
+    var isDefault: Bool = false
 
     init(id: UUID, name: String, createdAt: Date = Date()) {
         self.id = id

@@ -41,8 +41,20 @@ final class GrindSessionCoordinator {
         Self.preparationBackAction(for: phase, hasStarted: multiStepRun?.hasStarted == true)
     }
 
-    private let controller: GrinderController
-    private let tracker: SessionTracker
+    private struct ConnectionGeneration {
+        let id: Int
+        let controller: GrinderController
+        let systemStateSnapshot: @Sendable () async -> GrinderSystemState?
+        let tracker: SessionTracker
+    }
+
+    private var connection: ConnectionGeneration?
+    private var nextConnectionID = 1
+    private var controller: GrinderController { connection!.controller }
+    private var systemStateSnapshot: @Sendable () async -> GrinderSystemState? {
+        connection!.systemStateSnapshot
+    }
+    private var tracker: SessionTracker { connection!.tracker }
     private let diagnostics: DiagnosticLog?
     private let modelContext: ModelContext
     private let contextProvider: () -> RecordFactory.ConfigContext
@@ -53,6 +65,7 @@ final class GrindSessionCoordinator {
     private var recordsCurrentAppSession = true
     private(set) var multiStepRun: MultiStepRunState?
     private(set) var pushedParameters: GrindParameters?
+    private(set) var parametersAlreadyInPlace = false
     private var preparedStep: GrindStep?
     var currentPreparedStep: GrindStep? {
         if let run = multiStepRun, run.plan.steps.indices.contains(run.currentStepIndex) {
@@ -75,14 +88,20 @@ final class GrindSessionCoordinator {
     private var eventsTask: Task<Void, Never>?
     private var stateTask: Task<Void, Never>?
     private var nextStepTask: Task<Void, Never>?
+    private var nextStepRecoveryTask: Task<Void, Never>?
+    private var startRecoveryTask: Task<Void, Never>?
     private var parameterStateTask: Task<Void, Never>?
+    private var grindingRecoveryTask: Task<Void, Error>?
     private var parameterSyncGeneration = 0
     private var nextStepGeneration = 0
+    private var didDisconnect = false
 
     private(set) var phase: Phase = .idle
     private(set) var startError: String?
+    private(set) var sessionResultError: String?
     private(set) var isConnected = false
     private(set) var systemState: GrinderSystemState?
+    private var systemStateRevision = 0
     var hasVerifiedParameters: Bool {
         switch phase {
         case .readyToStart, .starting: true
@@ -96,34 +115,45 @@ final class GrindSessionCoordinator {
         return false
     }
     var isReadyForStart: Bool {
-        guard isConnected, systemState?.isKnownSafeIdle == true else { return false }
-        if case .readyToStart = phase { return true }
-        return false
+        guard case .readyToStart = phase else { return false }
+        return !isConnected || systemState?.isKnownSafeIdle == true
     }
     var isAppControlDisabled: Bool { controlPreferences?.isAppControlDisabled ?? false }
     var deviceName: String?
+    var onDemandConnection: (@MainActor () async throws -> Void)?
     var onDisconnect: (() -> Void)?
     var onQuickCapture: ((GrindSessionCoordinator) -> Void)?
     var showsQuickCapture = false
 
     init(
-        transport: GATTTransport,
+        transport: GATTTransport?,
         modelContext: ModelContext,
         contextProvider: @escaping () -> RecordFactory.ConfigContext,
         controlPreferences: GrinderControlPreferenceStore? = nil,
         diagnostics: DiagnosticLog? = nil,
         now: @escaping @MainActor () -> Date = Date.init,
         stepDelay: TimeInterval = MultiStepTiming.standardDelay,
-        sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        systemStateSnapshot: (@Sendable () async -> GrinderSystemState?)? = nil
     ) {
-        let sessionTransport: any GATTTransport
-        if let diagnostics {
-            sessionTransport = LoggingGATTTransport(transport: transport, diagnostics: diagnostics)
+        if let transport {
+            let sessionTransport: any GATTTransport
+            if let diagnostics {
+                sessionTransport = LoggingGATTTransport(transport: transport, diagnostics: diagnostics)
+            } else {
+                sessionTransport = transport
+            }
+            let controller = GrinderController(transport: sessionTransport)
+            let tracker = SessionTracker(transport: sessionTransport, diagnostics: diagnostics)
+            connection = ConnectionGeneration(
+                id: 0,
+                controller: controller,
+                systemStateSnapshot: systemStateSnapshot ?? { await controller.snapshot.state },
+                tracker: tracker
+            )
         } else {
-            sessionTransport = transport
+            connection = nil
         }
-        self.controller = GrinderController(transport: sessionTransport)
-        self.tracker = SessionTracker(transport: sessionTransport, diagnostics: diagnostics)
         self.diagnostics = diagnostics
         self.modelContext = modelContext
         self.contextProvider = contextProvider
@@ -133,25 +163,65 @@ final class GrindSessionCoordinator {
         self.stepSleep = sleep
     }
 
-    func connect() async throws {
-        try await controller.initialize()
-        await tracker.start()
-        let stream = await tracker.events // 先注册订阅再启动消费（热流不重放）
-        let stateStream = await tracker.stateEvents
+    private func replaceConnection(with transport: GATTTransport) async {
+        eventsTask?.cancel()
+        stateTask?.cancel()
+        let snapshot: SessionTrackerSnapshot?
+        if let connection {
+            snapshot = await connection.tracker.captureSnapshot()
+        } else {
+            snapshot = nil
+        }
+        let sessionTransport: any GATTTransport
+        if let diagnostics {
+            sessionTransport = LoggingGATTTransport(transport: transport, diagnostics: diagnostics)
+        } else {
+            sessionTransport = transport
+        }
+        let controller = GrinderController(transport: sessionTransport)
+        let tracker = SessionTracker(transport: sessionTransport, diagnostics: diagnostics)
+        if let snapshot {
+            await tracker.restoreSnapshot(snapshot)
+        }
+        connection = ConnectionGeneration(
+            id: nextConnectionID,
+            controller: controller,
+            systemStateSnapshot: { await controller.snapshot.state },
+            tracker: tracker
+        )
+        didDisconnect = false
+        isConnected = false
+        nextConnectionID += 1
+    }
+
+    func connect(transport newTransport: GATTTransport? = nil) async throws {
+        if let newTransport {
+            await replaceConnection(with: newTransport)
+        }
+        guard let generation = connection else { throw TransportError.notConnected }
+        let connectionID = generation.id
+        try await generation.controller.initialize()
+        await generation.tracker.start()
+        let stream = await generation.tracker.events // 先注册订阅再启动消费（热流不重放）
+        let stateStream = await generation.tracker.stateEvents
         eventsTask = Task { @MainActor [weak self] in
             for await event in stream {
-                self?.handle(event)
+                guard let self, self.connection?.id == connectionID else { return }
+                self.handle(event)
             }
-            self?.handleDisconnect()
+            guard let self, self.connection?.id == connectionID else { return }
+            self.handleDisconnect()
         }
         stateTask = Task { @MainActor [weak self] in
             for await state in stateStream {
-                self?.updateSystemState(state)
+                guard let self, self.connection?.id == connectionID else { return }
+                self.updateSystemState(state)
             }
         }
-        systemState = await controller.snapshot.state
+        let state = await generation.systemStateSnapshot()
+        guard connection?.id == connectionID, !didDisconnect else { return }
+        systemState = state
         isConnected = true
-        phase = .idle
         await diagnostics?.log(
             .info, category: "CONNECTION", message: "connected device=\(currentContext().grinderName)"
         )
@@ -159,33 +229,62 @@ final class GrindSessionCoordinator {
 
     /// 发送当前参数（ADR 0004）。回读一致才进入 readyToStart（DECISIONS §4）。
     func send(_ parameters: GrindParameters) async {
-        guard isConnected else {
+        await send(parameters, notWrittenReconnectsRemaining: 1)
+    }
+
+    private func send(_ parameters: GrindParameters, notWrittenReconnectsRemaining: Int) async {
+        if !isConnected {
+            do {
+                try await onDemandConnection?()
+            } catch {
+                phase = .failure("grinder.not.connected")
+                return
+            }
+        }
+        guard isConnected, let commandConnection = connection else {
             phase = .failure("grinder.not.connected")
             return
         }
+        let commandConnectionID = commandConnection.id
         if case .grinding = phase { return }
         parameterSyncGeneration += 1
         let generation = parameterSyncGeneration
         parameterStateTask?.cancel()
         phase = .sending
         parameterWritesCompleted = false
+        parametersAlreadyInPlace = false
         pushedParameters = parameters
         if multiStepRun == nil { pushedContext = currentContext() }
+        let stateRevision = systemStateRevision
         do {
-            try await controller.pushAllForAdjustment(
+            let outcome = try await controller.pushAllForAdjustment(
                 grind: parameters.grind, motor: parameters.motor, feed: parameters.feed,
                 onParameterAdjustment: { [weak self, tracker] in
+                    guard await self?.isCurrentConnection(commandConnectionID) == true else { return }
                     await self?.beginParameterAdjustment()
                     await tracker.markParameterAdjustment()
                 },
                 onParameterAdjustmentCancelled: { [weak self, tracker] in
+                    guard await self?.isCurrentConnection(commandConnectionID) == true else { return }
                     if await tracker.cancelParameterAdjustment() {
                         await self?.cancelParameterAdjustment()
                     }
                 }
             )
+            guard connection?.id == commandConnectionID else { return }
             await diagnostics?.log(.info, category: "COMMAND", message: "parametersSent")
             guard generation == parameterSyncGeneration, case .sending = phase else { return }
+            if case let .alreadyInPlace(activelyReadState) = outcome {
+                if stateRevision == systemStateRevision { systemState = activelyReadState }
+                guard isConnected else { return }
+                if systemState?.isKnownSafeIdle == true {
+                    parametersAlreadyInPlace = true
+                    phase = .readyToStart(parameters)
+                } else {
+                    phase = .failure(systemState == .grinding ? "grinder.busy" : "ready.statePending")
+                }
+                return
+            }
             parameterWritesCompleted = true
             if !parameterAdjustmentInProgress {
                 verifyFinalParameters(parameters, generation: generation)
@@ -193,11 +292,28 @@ final class GrindSessionCoordinator {
                 startParameterStatePolling(generation: generation)
             }
         } catch {
+            guard connection?.id == commandConnectionID else { return }
+            if case .writeUnknown = error as? GrinderCommandError {
+                await recoverUnknownParameterWrite(parameters)
+                return
+            }
+            if notWrittenReconnectsRemaining > 0, !isConnected,
+               case .notWritten(.parameterTransportFailed) = error as? GrinderCommandError {
+                if let run = multiStepRun, run.hasStarted, run.currentStepIndex > 0 {
+                    multiStepRun?.interruptForDisconnect()
+                    startNextStepRecovery()
+                } else {
+                    await send(parameters, notWrittenReconnectsRemaining: notWrittenReconnectsRemaining - 1)
+                }
+                return
+            }
             if generation == parameterSyncGeneration, case .sending = phase {
                 cancelParameterAdjustment()
-                if let controllerError = error as? GrinderControllerError,
-                   case .unsafeParameterState(let state) = controllerError {
-                    systemState = await controller.snapshot.state
+                if let controllerError = underlyingControllerError(from: error),
+                   case .unsafeParameterState = controllerError {
+                    let state = await systemStateSnapshot()
+                    guard generation == parameterSyncGeneration, case .sending = phase, isConnected else { return }
+                    systemState = state
                     phase = .failure(state == .grinding ? "grinder.busy" : "ready.statePending")
                 } else {
                     phase = .failure("push.not.in.place")
@@ -207,6 +323,13 @@ final class GrindSessionCoordinator {
                 .error, category: "COMMAND", message: "parametersFailed error=\(error.localizedDescription)"
             )
         }
+    }
+
+    private func recoverUnknownParameterWrite(_ parameters: GrindParameters) async {
+        parameterSyncGeneration += 1
+        let generation = parameterSyncGeneration
+        phase = .sending
+        verifyFinalParameters(parameters, generation: generation)
     }
 
     private func beginParameterAdjustment() {
@@ -221,23 +344,49 @@ final class GrindSessionCoordinator {
         Task { await tracker.cancelParameterAdjustment() }
     }
 
-    /// 通知可能丢失；写入完成后每 300ms 主动复读真实状态，直到确认刀盘调整结束。
+    /// 通知可能丢失；写入完成后主动复读真实状态，断连时换 Transport 继续只读检查。
     private func startParameterStatePolling(generation: Int) {
         parameterStateTask?.cancel()
         parameterStateTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            var schedule = ResultCheckSchedule()
+            var nextDelay: Duration?
             while !Task.isCancelled {
-                do {
-                    try await Task.sleep(for: .milliseconds(300))
-                } catch {
-                    return
+                let delay = nextDelay ?? (self.isConnected ? .milliseconds(300) : .zero)
+                nextDelay = nil
+                if delay > .zero {
+                    do {
+                        // 轮询节拍是真实时间节流（300ms），不用可注入 sleep；
+                        // 其节奏由真实时间测试断言，测试注入的睡眠记录只覆盖校验与闸门。
+                        try await Task.sleep(for: delay)
+                    } catch {
+                        return
+                    }
                 }
-                guard !Task.isCancelled, generation == self.parameterSyncGeneration, self.isConnected,
+                guard !Task.isCancelled, generation == self.parameterSyncGeneration,
                       self.parameterAdjustmentInProgress, case .sending = self.phase else { return }
+                if !self.isConnected {
+                    do {
+                        try await self.onDemandConnection?()
+                        guard self.isConnected else { throw TransportError.notConnected }
+                    } catch {
+                        guard generation == self.parameterSyncGeneration, case .sending = self.phase else { return }
+                        switch schedule.recordFailedCheck(requiresReconnect: true) {
+                        case .retry(let delay):
+                            nextDelay = delay
+                            continue
+                        case .failed:
+                            await self.failParameterAdjustment("push.unconfirmed", generation: generation)
+                            return
+                        }
+                    }
+                }
                 do {
                     let state = try await self.controller.readSystemState()
                     guard !Task.isCancelled, generation == self.parameterSyncGeneration,
                           self.parameterAdjustmentInProgress, case .sending = self.phase else { return }
+                    guard self.isConnected else { throw TransportError.disconnected }
+                    schedule.recordSuccessfulCheck()
                     self.systemState = state
                     switch state {
                     case .idle:
@@ -252,8 +401,20 @@ final class GrindSessionCoordinator {
                 } catch {
                     guard !Task.isCancelled, generation == self.parameterSyncGeneration,
                           case .sending = self.phase else { return }
-                    await self.failParameterAdjustment("push.not.in.place", generation: generation)
-                    return
+                    if let controllerError = error as? GrinderControllerError,
+                       case .systemStateUnavailable = controllerError {
+                        await self.failParameterAdjustment("push.unconfirmed", generation: generation)
+                        return
+                    }
+                    switch schedule.recordFailedCheck(requiresReconnect: !self.isConnected) {
+                    case .retry(var delay):
+                        if !self.isConnected && schedule.consecutiveFailures == 1 { delay = .zero }
+                        nextDelay = delay
+                        continue
+                    case .failed:
+                        await self.failParameterAdjustment("push.unconfirmed", generation: generation)
+                        return
+                    }
                 }
             }
         }
@@ -271,28 +432,230 @@ final class GrindSessionCoordinator {
     }
 
     /// 只有真实空闲后的本次三项回读全部一致，才解锁启动。
-    private func verifyFinalParameters(_ parameters: GrindParameters, generation: Int) {
+    @discardableResult
+    private func verifyFinalParameters(_ parameters: GrindParameters, generation: Int) -> Task<Void, Never> {
         parameterWritesCompleted = false
-        Task { @MainActor [weak self] in
+        return Task { @MainActor [weak self] in
             guard let self else { return }
-            do {
-                try await self.controller.verifyParameters(
-                    grind: parameters.grind, motor: parameters.motor, feed: parameters.feed
-                )
-                guard generation == self.parameterSyncGeneration, case .sending = self.phase,
-                      self.systemState?.isKnownSafeIdle == true else { return }
-                self.phase = .readyToStart(parameters)
-            } catch {
+            var attempt = 1
+            var resultSchedule = ResultCheckSchedule()
+            let deadline = self.now().addingTimeInterval(3)
+            var lastMismatch: GrinderControllerError?
+            while true {
                 guard generation == self.parameterSyncGeneration, case .sending = self.phase else { return }
-                self.phase = .failure("push.not.in.place")
-                await self.diagnostics?.log(
-                    .error, category: "COMMAND", message: "parametersFailed error=\(error.localizedDescription)"
-                )
+                if !self.isConnected {
+                    do {
+                        try await self.onDemandConnection?()
+                        guard self.isConnected else { throw TransportError.notConnected }
+                    } catch {
+                        switch resultSchedule.recordFailedCheck(requiresReconnect: true) {
+                        case .retry(let delay):
+                            do {
+                                try await self.stepSleep(delay)
+                            } catch {
+                                return
+                            }
+                            continue
+                        case .failed:
+                            self.phase = .failure("push.unconfirmed")
+                            await self.logFinalVerificationFailure(
+                                error, attempts: resultSchedule.consecutiveFailures
+                            )
+                            return
+                        }
+                    }
+                    continue
+                }
+                if let lastMismatch, self.now() > deadline {
+                    self.phase = .failure("push.not.in.place")
+                    await self.logFinalVerificationFailure(lastMismatch, attempts: attempt - 1)
+                    return
+                }
+                do {
+                    let stateRevision = self.systemStateRevision
+                    try await self.controller.verifyParameters(
+                        grind: parameters.grind, motor: parameters.motor, feed: parameters.feed
+                    )
+                    guard generation == self.parameterSyncGeneration, case .sending = self.phase else { return }
+                    guard self.isConnected else {
+                        throw GrinderControllerError.parameterTransportFailed(.feedRPM)
+                    }
+                    let activelyReadState = await self.systemStateSnapshot()
+                    guard generation == self.parameterSyncGeneration, case .sending = self.phase else { return }
+                    guard self.isConnected else {
+                        throw GrinderControllerError.parameterTransportFailed(.feedRPM)
+                    }
+                    if stateRevision == self.systemStateRevision { self.systemState = activelyReadState }
+                    if self.systemState?.isKnownSafeIdle == true {
+                        _ = await self.tracker.completeParameterAdjustmentFromActiveRead()
+                        guard generation == self.parameterSyncGeneration, case .sending = self.phase,
+                              self.isConnected else { return }
+                        self.phase = .readyToStart(parameters)
+                    } else {
+                        self.phase = .failure(
+                            self.systemState == .grinding ? "grinder.busy" : "ready.statePending"
+                        )
+                    }
+                    return
+                } catch {
+                    guard generation == self.parameterSyncGeneration, case .sending = self.phase else { return }
+                    // transport／decode 均为“结果读不到”，进入统一三次完整检查（ADR 0019）。
+                    let isResultUnreadable: Bool
+                    if let controllerError = error as? GrinderControllerError {
+                        switch controllerError {
+                        case .parameterTransportFailed, .parameterDecodeFailed:
+                            isResultUnreadable = true
+                        default:
+                            isResultUnreadable = false
+                        }
+                    } else {
+                        isResultUnreadable = false
+                    }
+                    if isResultUnreadable {
+                        let requiresReconnect = !self.isConnected
+                        switch resultSchedule.recordFailedCheck(requiresReconnect: requiresReconnect) {
+                        case .retry(var delay):
+                            if requiresReconnect && resultSchedule.consecutiveFailures == 1 { delay = .zero }
+                            if delay > .zero {
+                                do {
+                                    try await self.stepSleep(delay)
+                                } catch {
+                                    return
+                                }
+                            }
+                            guard generation == self.parameterSyncGeneration, case .sending = self.phase else { return }
+                            continue
+                        case .failed:
+                            self.phase = .failure("push.unconfirmed")
+                            await self.logFinalVerificationFailure(
+                                error, attempts: resultSchedule.consecutiveFailures
+                            )
+                            return
+                        }
+                    }
+                    if case .notInPlace = error as? GrinderControllerError {
+                        resultSchedule.recordSuccessfulCheck()
+                    }
+                    if let controllerError = error as? GrinderControllerError,
+                       case .notInPlace = controllerError, attempt < 11, self.now() < deadline {
+                        lastMismatch = controllerError
+                        attempt += 1
+                        do {
+                            try await self.stepSleep(.milliseconds(300))
+                        } catch {
+                            return
+                        }
+                        guard generation == self.parameterSyncGeneration, case .sending = self.phase,
+                              self.isConnected else { return }
+                        continue
+                    }
+                    if let controllerError = error as? GrinderControllerError,
+                       case let .unsafeParameterState(state) = controllerError {
+                        self.systemState = state
+                        self.phase = .failure(state == .grinding ? "grinder.busy" : "ready.statePending")
+                    } else {
+                        self.phase = .failure("push.not.in.place")
+                    }
+                    await self.logFinalVerificationFailure(error, attempts: attempt)
+                    return
+                }
+            }
+        }
+    }
+
+    private func logFinalVerificationFailure(_ error: Error, attempts: Int) async {
+        var details = "error=\(error.localizedDescription)"
+        if let controllerError = error as? GrinderControllerError {
+            switch controllerError {
+            case let .notInPlace(characteristic, expected, actual):
+                details = "kind=mismatch characteristic=\(characteristic) expected=\(expected) "
+                    + "actual=\(actual) attempts=\(attempts)"
+            case let .parameterTransportFailed(characteristic):
+                details = "kind=transport characteristic=\(characteristic) attempts=\(attempts)"
+            case let .parameterDecodeFailed(characteristic):
+                details = "kind=decode characteristic=\(characteristic) attempts=\(attempts)"
+            default:
+                break
+            }
+        }
+        await diagnostics?.log(.error, category: "COMMAND", message: "parametersFailed \(details)")
+    }
+
+    private func recoverUnknownStart(_ parameters: GrindParameters) async {
+        if let startRecoveryTask {
+            await startRecoveryTask.value
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.performUnknownStartRecovery(parameters)
+        }
+        startRecoveryTask = task
+        defer { startRecoveryTask = nil }
+        await task.value
+    }
+
+    private func performUnknownStartRecovery(_ parameters: GrindParameters) async {
+        if case .grinding = phase { return }
+        phase = .starting
+        var schedule = ResultCheckSchedule()
+        while case .starting = phase {
+            if !isConnected {
+                do {
+                    try await onDemandConnection?()
+                    guard isConnected else { throw TransportError.notConnected }
+                } catch {
+                    switch schedule.recordFailedCheck(requiresReconnect: true) {
+                    case .retry(let delay):
+                        do { try await stepSleep(delay) } catch { return }
+                    case .failed:
+                        phase = .readyToStart(parameters)
+                        startError = "start.failed"
+                        return
+                    }
+                    continue
+                }
+            }
+            do {
+                let state = try await controller.readSystemState()
+                schedule.recordSuccessfulCheck()
+                systemState = state
+                await tracker.ingestActivelyReadState(state, at: now())
+                switch state {
+                case .grinding:
+                    return
+                case .idle:
+                    phase = .readyToStart(parameters)
+                    startError = "start.unconfirmed"
+                    return
+                case .unknown:
+                    phase = .readyToStart(parameters)
+                    startError = "start.failed"
+                    return
+                }
+            } catch {
+                let requiresReconnect = !isConnected
+                switch schedule.recordFailedCheck(requiresReconnect: requiresReconnect) {
+                case .retry(var delay):
+                    if requiresReconnect && schedule.consecutiveFailures == 1 { delay = .zero }
+                    if delay > .zero {
+                        do { try await stepSleep(delay) } catch { return }
+                    }
+                case .failed:
+                    phase = .readyToStart(parameters)
+                    startError = "start.failed"
+                    return
+                }
             }
         }
     }
 
     func acknowledgeStartFailure() { startError = nil }
+
+    func recheckSessionResult() async {
+        guard case .grinding = phase else { return }
+        try? await recoverGrindingResult()
+    }
 
     func dismissCompletedSession() {
         guard case .completedWithoutRecord = phase else { return }
@@ -320,6 +683,15 @@ final class GrindSessionCoordinator {
     func synchronizePreparedParameters() async {
         guard case .awaitingSync = phase, let parameters = pushedParameters else { return }
         await send(parameters)
+    }
+
+    func recheckParameters() async {
+        guard case .failure("push.unconfirmed") = phase,
+              let parameters = pushedParameters else { return }
+        parameterSyncGeneration += 1
+        let generation = parameterSyncGeneration
+        phase = .sending
+        await verifyFinalParameters(parameters, generation: generation).value
     }
 
     func retryPreparation() async {
@@ -403,8 +775,21 @@ final class GrindSessionCoordinator {
 
     /// 仅 readyToStart 状态可启动；启动后等待 SYS_STATE 通知驱动会话页（不做乐观假设）。
     func start() async {
-        guard !isAppControlDisabled,
-              isConnected, case .readyToStart(let parameters) = phase else { return }
+        await start(notWrittenReconnectsRemaining: 1)
+    }
+
+    private func start(notWrittenReconnectsRemaining: Int) async {
+        guard !isAppControlDisabled, case .readyToStart = phase else { return }
+        if !isConnected {
+            do {
+                try await onDemandConnection?()
+            } catch {
+                return
+            }
+        }
+        guard isConnected, let commandConnection = connection,
+              case .readyToStart(let parameters) = phase else { return }
+        let commandConnectionID = commandConnection.id
         startError = nil
         if var run = multiStepRun {
             run.captureRecordingPreferenceIfNeeded(controlPreferences?.isRecordingEnabled ?? true)
@@ -414,16 +799,32 @@ final class GrindSessionCoordinator {
             recordsCurrentAppSession = controlPreferences?.isRecordingEnabled ?? true
         }
         phase = .starting
-        await tracker.markAppInitiatedStart()
         do {
-            try await controller.start()
+            try await controller.start(onSmartStart: { [tracker] in
+                await tracker.markAppInitiatedStart()
+            })
+            guard connection?.id == commandConnectionID else { return }
             await diagnostics?.log(.info, category: "COMMAND", message: "smartStart")
         } catch {
-            if case .starting = phase {
-                systemState = await controller.snapshot.state
-                await tracker.cancelAppInitiatedStart()
+            guard connection?.id == commandConnectionID else { return }
+            if notWrittenReconnectsRemaining > 0, !isConnected,
+               case .notWritten(.parameterTransportFailed) = error as? GrinderCommandError {
                 phase = .readyToStart(parameters)
-                if let controllerError = error as? GrinderControllerError,
+                await start(notWrittenReconnectsRemaining: notWrittenReconnectsRemaining - 1)
+                return
+            }
+            if case .writeUnknown(.smartStart) = error as? GrinderCommandError {
+                await recoverUnknownStart(parameters)
+                return
+            }
+            if case .starting = phase {
+                let state = await systemStateSnapshot()
+                guard isConnected, case .starting = phase else { return }
+                systemState = state
+                await tracker.cancelAppInitiatedStart()
+                guard isConnected, case .starting = phase else { return }
+                phase = .readyToStart(parameters)
+                if let controllerError = underlyingControllerError(from: error),
                    case .unsafeStartState(.grinding) = controllerError {
                     startError = "grinder.busy"
                 } else {
@@ -443,19 +844,121 @@ final class GrindSessionCoordinator {
         } else {
             guard !isPhysicalSessionActive else { return }
         }
+        if !isConnected {
+            try await onDemandConnection?()
+        }
+        guard isConnected else { throw TransportError.notConnected }
+        if let run = multiStepRun {
+            guard !isAppControlDisabled, run.activeOrigin == .appInitiated else { return }
+        } else {
+            guard !isPhysicalSessionActive else { return }
+        }
         multiStepRun?.abandonRemainingSteps()
-        await tracker.markManualStopRequested()
-        try await controller.stop()
-        await diagnostics?.log(.info, category: "COMMAND", message: "stopCommand")
+        do {
+            let outcome = try await controller.stop(onStopRequested: { [tracker] in
+                await tracker.markManualStopRequested()
+            })
+            if outcome == .stopWritten {
+                await diagnostics?.log(.info, category: "COMMAND", message: "stopCommand")
+            }
+        } catch {
+            if case .writeUnknown(.stop) = error as? GrinderCommandError {
+                try await recoverGrindingResult()
+                if case .grinding = phase { throw GrinderCommandError.writeUnknown(.stop) }
+                return
+            }
+            throw error
+        }
+    }
+
+    private func recoverGrindingResult() async throws {
+        if let grindingRecoveryTask {
+            try await grindingRecoveryTask.value
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            try await self.performGrindingRecovery()
+        }
+        grindingRecoveryTask = task
+        defer { grindingRecoveryTask = nil }
+        try await task.value
+    }
+
+    private func performGrindingRecovery() async throws {
+        sessionResultError = nil
+        var schedule = ResultCheckSchedule()
+        while case .grinding = phase {
+            if !isConnected {
+                do {
+                    try await onDemandConnection?()
+                    guard isConnected else { throw TransportError.notConnected }
+                } catch {
+                    switch schedule.recordFailedCheck(requiresReconnect: true) {
+                    case .retry(let delay):
+                        do { try await stepSleep(delay) } catch { throw CancellationError() }
+                    case .failed:
+                        sessionResultError = "session.unconfirmed"
+                        throw GrinderCommandError.writeUnknown(.stop)
+                    }
+                    continue
+                }
+            }
+            do {
+                let state = try await controller.readSystemState()
+                schedule.recordSuccessfulCheck()
+                systemState = state
+                await diagnostics?.log(.info, category: "SESSION", message: "sessionRecovered state=\(state)")
+                await tracker.ingestActivelyReadState(state, at: now())
+                return
+            } catch {
+                if let commandError = error as? GrinderCommandError { throw commandError }
+                let requiresReconnect = !isConnected
+                switch schedule.recordFailedCheck(requiresReconnect: requiresReconnect) {
+                case .retry(var delay):
+                    if requiresReconnect && schedule.consecutiveFailures == 1 { delay = .zero }
+                    if delay > .zero {
+                        do { try await stepSleep(delay) } catch { throw CancellationError() }
+                    }
+                case .failed:
+                    sessionResultError = "session.unconfirmed"
+                    throw GrinderCommandError.writeUnknown(.stop)
+                }
+            }
+        }
     }
 
     private func handleDisconnect() {
+        let continuesParameterOperation: Bool
+        if case .sending = phase { continuesParameterOperation = true } else { continuesParameterOperation = false }
+        let continuesStartOperation: Bool
+        if case .starting = phase { continuesStartOperation = true } else { continuesStartOperation = false }
+        let continuesGrindingSession: Bool
+        if case .grinding = phase {
+            continuesGrindingSession = multiStepRun?.activeOrigin != .physicalButton
+        } else {
+            continuesGrindingSession = false
+        }
+        let resumesWaitingStep: Bool
+        if case .waiting = multiStepRun?.transition {
+            resumesWaitingStep = multiStepRun?.activeOrigin == nil && !continuesParameterOperation
+        } else {
+            resumesWaitingStep = false
+        }
+        didDisconnect = true
         isConnected = false
-        parameterSyncGeneration += 1
+        if !continuesParameterOperation && !continuesStartOperation && !continuesGrindingSession {
+            parameterSyncGeneration += 1
+        }
         Task { await diagnostics?.log(.warning, category: "CONNECTION", message: "disconnected") }
         systemState = nil
-        parameterAdjustmentInProgress = false
-        parameterWritesCompleted = false
+        if !continuesParameterOperation {
+            parameterAdjustmentInProgress = false
+            parameterWritesCompleted = false
+        }
+        if continuesParameterOperation && parameterAdjustmentInProgress {
+            startParameterStatePolling(generation: parameterSyncGeneration)
+        }
         nextStepGeneration += 1
         nextStepTask?.cancel()
         nextStepTask = nil
@@ -469,7 +972,9 @@ final class GrindSessionCoordinator {
                 preservesRun = false
             } else {
                 preservesRun = true
-                multiStepRun?.interruptForDisconnect()
+                if !continuesGrindingSession {
+                    multiStepRun?.interruptForDisconnect()
+                }
             }
         }
         if preservesRun {
@@ -478,19 +983,102 @@ final class GrindSessionCoordinator {
             switch phase {
             case .awaitingSync, .sending, .readyToStart, .failure:
                 break // 保留准备快照，供重连后的手动重新同步使用。
-            case .idle, .starting, .grinding, .completedWithoutRecord:
+            case .starting:
+                break // 保留启动快照与 pending start，恢复过程只读确认结果。
+            case .grinding:
+                break // 保留已确认会话与记录上下文，恢复读取仍可能完成原记录。
+            case .idle, .completedWithoutRecord:
                 pushedParameters = nil
                 preparedStep = nil
                 pushedContext = nil
             }
         }
         physicalGrinderName = nil
-        phase = .failure("grinder.not.connected")
+        if case .readyToStart = phase {
+            // 已验证的准备快照属于稳定领域会话，不因 Transport 断连失效。
+        } else if continuesParameterOperation || continuesStartOperation || continuesGrindingSession {
+            // 当前命令的恢复驱动者会换连接继续只读检查，断连本身不是领域失败。
+        } else {
+            phase = .failure("grinder.not.connected")
+        }
         onDisconnect?()
+        if continuesGrindingSession {
+            Task { @MainActor [weak self] in
+                try? await self?.recoverGrindingResult()
+            }
+        } else if continuesStartOperation {
+            // 启动写已发出但结果未知（含写成功后流结束）：只读确认结果，绝不重发启动（ADR 0019）。
+            // 预检断连（写未发出）属确定未写，由 start 自身的重试续做，不在此驱动。
+            Task { @MainActor [weak self] in
+                guard let self, let parameters = self.pushedParameters else { return }
+                let snapshot = await self.tracker.captureSnapshot()
+                guard snapshot.pendingAppStart else { return }
+                await self.recoverUnknownStart(parameters)
+            }
+        } else if resumesWaitingStep {
+            startNextStepRecovery()
+        }
+    }
+
+    private func startNextStepRecovery() {
+        guard nextStepRecoveryTask == nil else { return }
+        nextStepRecoveryTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.nextStepRecoveryTask = nil }
+            var schedule = ResultCheckSchedule()
+            while let run = self.multiStepRun, run.activeOrigin == nil,
+                  case .awaitingContinuation = run.transition {
+                if !self.isConnected {
+                    do {
+                        try await self.onDemandConnection?()
+                        guard self.isConnected else { throw TransportError.notConnected }
+                    } catch {
+                        switch schedule.recordFailedCheck(requiresReconnect: true) {
+                        case .retry(let delay):
+                            do { try await self.stepSleep(delay) } catch { return }
+                        case .failed:
+                            self.phase = .failure("ready.resyncRequired")
+                            return
+                        }
+                        continue
+                    }
+                }
+                do {
+                    let state = try await self.controller.readSystemState()
+                    schedule.recordSuccessfulCheck()
+                    self.systemState = state
+                    await self.tracker.ingestActivelyReadState(state, at: self.now())
+                    guard state == .idle, var recoveredRun = self.multiStepRun,
+                          recoveredRun.activeOrigin == nil,
+                          case .awaitingContinuation = recoveredRun.transition else {
+                        self.phase = .failure("ready.resyncRequired")
+                        return
+                    }
+                    recoveredRun.restartWait(nextSyncAt: self.now().addingTimeInterval(self.stepDelay))
+                    self.multiStepRun = recoveredRun
+                    self.phase = .idle
+                    self.scheduleNextStepSynchronization()
+                    return
+                } catch {
+                    let requiresReconnect = !self.isConnected
+                    switch schedule.recordFailedCheck(requiresReconnect: requiresReconnect) {
+                    case .retry(var delay):
+                        if requiresReconnect && schedule.consecutiveFailures == 1 { delay = .zero }
+                        if delay > .zero {
+                            do { try await self.stepSleep(delay) } catch { return }
+                        }
+                    case .failed:
+                        self.phase = .failure("ready.resyncRequired")
+                        return
+                    }
+                }
+            }
+        }
     }
 
     /// 状态通知始终反映真实设备；物理运行不会因此被改写成 App 会话。
     private func updateSystemState(_ state: GrinderSystemState) {
+        systemStateRevision += 1
         systemState = state
         if case .unknown = state, case .sending = phase {
             let generation = parameterSyncGeneration
@@ -549,35 +1137,54 @@ final class GrindSessionCoordinator {
         nextStepTask?.cancel()
         nextStepTask = Task { @MainActor [weak self] in
             guard let self, let stepIndex else { return }
-            do {
-                try await self.stepSleep(.seconds(stepDelay))
-            } catch {
-                return
-            }
-            guard !Task.isCancelled, generation == self.nextStepGeneration,
-                  let run = self.multiStepRun, run.currentStepIndex == stepIndex,
-                  case .waiting = run.transition, self.isConnected else { return }
-            do {
-                let state = try await self.controller.readSystemState()
-                guard !Task.isCancelled, generation == self.nextStepGeneration,
-                      let current = self.multiStepRun, current.currentStepIndex == stepIndex,
-                      case .waiting = current.transition, self.isConnected else { return }
-                self.systemState = state
-                guard state == .idle else {
-                    self.interruptNextStepSynchronization()
+            let idleCheckCount = stepIndex > 0 ? 2 : 1
+            for checkIndex in 0..<idleCheckCount {
+                do {
+                    try await self.stepSleep(.seconds(stepDelay))
+                } catch {
                     return
                 }
-                var synchronizing = current
-                synchronizing.markSynchronizingCurrentStep()
-                self.multiStepRun = synchronizing
-                await self.send(synchronizing.plan.steps[stepIndex].parameters)
-            } catch is CancellationError {
-                return
-            } catch {
-                guard generation == self.nextStepGeneration else { return }
-                self.interruptNextStepSynchronization()
+                guard !Task.isCancelled, generation == self.nextStepGeneration,
+                      let run = self.multiStepRun, run.currentStepIndex == stepIndex,
+                      case .waiting = run.transition, self.isConnected else { return }
+                do {
+                    let state = try await self.controller.readSystemState()
+                    guard !Task.isCancelled, generation == self.nextStepGeneration,
+                          let current = self.multiStepRun, current.currentStepIndex == stepIndex,
+                          case .waiting = current.transition, self.isConnected else { return }
+                    self.systemState = state
+                    guard state == .idle else {
+                        self.interruptNextStepSynchronization()
+                        return
+                    }
+                    if checkIndex + 1 < idleCheckCount {
+                        var waiting = current
+                        waiting.restartWait(nextSyncAt: self.now().addingTimeInterval(stepDelay))
+                        self.multiStepRun = waiting
+                        continue
+                    }
+                    var synchronizing = current
+                    synchronizing.markSynchronizingCurrentStep()
+                    self.multiStepRun = synchronizing
+                    await self.send(synchronizing.plan.steps[stepIndex].parameters)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard generation == self.nextStepGeneration else { return }
+                    self.interruptNextStepSynchronization()
+                }
             }
         }
+    }
+
+    private func isCurrentConnection(_ id: Int) -> Bool {
+        connection?.id == id
+    }
+
+    private func underlyingControllerError(from error: Error) -> GrinderControllerError? {
+        if let error = error as? GrinderControllerError { return error }
+        if case let .notWritten(underlying) = error as? GrinderCommandError { return underlying }
+        return nil
     }
 
     private func currentContext() -> RecordFactory.ConfigContext {
@@ -620,10 +1227,14 @@ final class GrindSessionCoordinator {
             if var run = multiStepRun, run.activeOrigin == summary.origin {
                 run.completeActiveStep(with: summary)
                 let completedContext = pushedContext ?? .empty
+                // 序号在 Task 外定格：waitForNextStep 会推进 currentStepIndex，
+                // 闭包按引用捕获局部 run 会把非最后一步的序号记多 1。
+                let completedStepNumber = run.currentStepIndex + 1
+                let totalStepCount = run.plan.steps.count
                 Task {
                     await diagnostics?.log(
                         .info, category: "SESSION",
-                        message: "sessionCompleted origin=\(summary.origin.rawValue) device=\(completedContext.grinderName ?? "—") step=\(run.currentStepIndex + 1)/\(run.plan.steps.count)"
+                        message: "sessionCompleted origin=\(summary.origin.rawValue) device=\(completedContext.grinderName ?? "—") step=\(completedStepNumber)/\(totalStepCount)"
                     )
                 }
                 if run.abandonsRemaining || summary.manuallyStopped {

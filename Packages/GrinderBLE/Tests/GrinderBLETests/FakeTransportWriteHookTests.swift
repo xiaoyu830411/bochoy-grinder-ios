@@ -24,6 +24,49 @@ final class FakeTransportWriteHookTests: XCTestCase {
         XCTAssertEqual(received.first?.1, 3)
     }
 
+    func test_disconnectDuringDelayedWrite_doesNotInvokeDeviceHook() async {
+        let fake = FakeTransport()
+        let recorder = HookRecorder()
+        await fake.setWriteDelayNanos(100_000_000)
+        await fake.setOnWrite { characteristic, value in
+            await recorder.record(characteristic, value)
+        }
+        let write = Task { try await fake.writeWithResponse(CrystalCodec.encode(3), to: .bootSign) }
+        try? await Task.sleep(nanoseconds: 10_000_000)
+        await fake.simulateDisconnect()
+        _ = try? await write.value
+        let received = await recorder.current()
+        XCTAssertTrue(received.isEmpty)
+    }
+
+    func test_disconnectDuringWrite_reportsDisconnected() async {
+        let fake = FakeTransport()
+        await fake.setOnWrite { _, _ in await fake.simulateDisconnect() }
+        do {
+            try await fake.writeWithResponse(CrystalCodec.encode(3), to: .bootSign)
+            XCTFail("写结果返回前断链必须报告失败")
+        } catch {
+            XCTAssertEqual(error as? TransportError, .disconnected)
+        }
+    }
+
+    func test_simulateDisconnect_rejectedWriteDoesNotInvokeOnWriteHandler() async {
+        let fake = FakeTransport()
+        let recorder = HookRecorder()
+        await fake.setOnWrite { characteristic, value in
+            await recorder.record(characteristic, value)
+        }
+        await fake.simulateDisconnect()
+        do {
+            try await fake.writeWithResponse(CrystalCodec.encode(3), to: .bootSign)
+            XCTFail("断链后的写入必须失败")
+        } catch {
+            XCTAssertEqual(error as? TransportError, .disconnected)
+        }
+        let received = await recorder.current()
+        XCTAssertTrue(received.isEmpty)
+    }
+
     func test_onWriteHook_doesNotFireOnInjectedFailure() async throws {
         let fake = FakeTransport()
         let recorder = HookRecorder()

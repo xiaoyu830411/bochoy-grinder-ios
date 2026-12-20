@@ -133,15 +133,16 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT(sleep: { try await sleep.sleep($0) })
         let plan = try makeTwoStepPlan()
         try await sut.connect()
-        await fake.setReadValues([
+        await setFinalRegisters(fake,[
             .systemState: 0, .servoAngle: 20, .motorRPM: 1100, .feedRPM: 60
         ])
-        await fake.setWriteFailures([.targetAngle])
+        await fake.setOneShotReadFailures([.servoAngle])
         sut.beginPreparation(plan)
         await sut.synchronizePreparedParameters()
         XCTAssertEqual(sut.phase, .failure("push.not.in.place"))
 
-        await fake.setWriteFailures([])
+        await fake.setReadFailures([])
+        await fake.setOneShotReadValues([.servoAngle: 0])
         await sut.retryPreparation()
         try await completeParameterAdjustment(fake)
 
@@ -157,7 +158,7 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         )
         let plan = try makeTwoStepPlan()
         try await sut.connect()
-        await fake.setReadValues([
+        await setFinalRegisters(fake,[
             .systemState: 0, .servoAngle: 20, .motorRPM: 1100, .feedRPM: 60
         ])
         sut.beginPreparation(plan)
@@ -166,7 +167,7 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await settle()
-        await fake.setReadValues([
+        await setFinalRegisters(fake,[
             .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
         ])
 
@@ -185,6 +186,28 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         let operations = await fake.snapshotOps()
         XCTAssertEqual(operations.filter { $0 == .write(.targetAngle, 20) }.count, 1)
         XCTAssertFalse(operations.contains(.write(.targetAngle, 50)))
+    }
+
+    func test_secondStepRepeatedIdleNotification_doesNotRestartWaitDeadline() async throws {
+        let sleep = ControlledSleep()
+        var currentTime = Date(timeIntervalSince1970: 15_000)
+        let (sut, fake, _) = try makeSUT(
+            sleep: { try await sleep.sleep($0) }, now: { currentTime }
+        )
+        try await prepareFirstStep(sut, fake: fake, plan: makeTwoStepPlan())
+        await sut.start()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+        let originalTransition = sut.multiStepRun?.transition
+        currentTime = currentTime.addingTimeInterval(1)
+
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+
+        XCTAssertEqual(sut.multiStepRun?.transition, originalTransition)
+        XCTAssertEqual(sleep.durations, [.seconds(3)])
     }
 
     func test_injectedStepDelay_drivesBothDeadlineAndSleep() async throws {
@@ -208,6 +231,51 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         )
     }
 
+    func test_secondStepAfterFirstIdleCheck_waitsAgainBeforeParameterPreflight() async throws {
+        let sleep = ControlledSleep()
+        let (sut, fake, _) = try makeSUT(sleep: { try await sleep.sleep($0) })
+        let plan = try makeTwoStepPlan()
+        try await prepareFirstStep(sut, fake: fake, plan: plan)
+        await sut.start()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await setFinalRegisters(fake,[
+            .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
+        ])
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+        let operationCount = await fake.snapshotOps().count
+
+        sleep.resume()
+        try await settle()
+
+        let gateOperations = await fake.snapshotOps().dropFirst(operationCount)
+        XCTAssertEqual(gateOperations, [.read(.systemState)])
+    }
+
+    func test_secondStepAfterSecondIdleCheck_synchronizesWithoutAutomaticStart() async throws {
+        let sleep = ControlledSleep()
+        let (sut, fake, _) = try makeSUT(sleep: { try await sleep.sleep($0) })
+        let plan = try makeTwoStepPlan()
+        try await prepareFirstStep(sut, fake: fake, plan: plan)
+        await sut.start()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await setFinalRegisters(fake,[
+            .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
+        ])
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+
+        try await releaseNextStepGate(sleep)
+        try await completeParameterAdjustment(fake)
+
+        XCTAssertEqual(sleep.durations, [.seconds(3), .seconds(3)])
+        XCTAssertEqual(sut.phase, .readyToStart(plan.steps[1].parameters))
+        let operations = await fake.snapshotOps()
+        XCTAssertEqual(operations.filter { $0 == .write(.bootSign, 3) }.count, 1)
+    }
+
     func test_twoAppSteps_createOneCompleteAggregateRecordWithoutAutomaticSecondStart() async throws {
         let sleep = ControlledSleep()
         let (sut, fake, context) = try makeSUT(sleep: { try await sleep.sleep($0) })
@@ -219,14 +287,13 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await settle()
-        await fake.setReadValues([
+        await setFinalRegisters(fake,[
             .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
         ])
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
 
-        sleep.resume()
-        try await settle()
+        try await releaseNextStepGate(sleep)
         try await completeParameterAdjustment(fake)
         XCTAssertEqual(sut.phase, .readyToStart(plan.steps[1].parameters))
         var operations = await fake.snapshotOps()
@@ -261,7 +328,7 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await settle()
-        await fake.setReadValues([
+        await setFinalRegisters(fake,[
             .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
         ])
         await fake.simulateNotification(characteristic: .systemState, value: 0)
@@ -276,7 +343,7 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await settle()
         sleep.resume()
-        await fake.setReadValues([
+        await setFinalRegisters(fake,[
             .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
         ])
         await fake.simulateNotification(characteristic: .systemState, value: 0)
@@ -288,7 +355,7 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         XCTAssertFalse(operations.contains(.write(.targetAngle, 50)))
     }
 
-    func test_continueAfterInterruption_restartsFullThreeSecondWait() async throws {
+    func test_continueAfterInterruption_restartsBothThreeSecondWaits() async throws {
         let sleep = ControlledSleep()
         let (sut, fake, _) = try makeSUT(sleep: { try await sleep.sleep($0) })
         let plan = try makeTwoStepPlan()
@@ -302,7 +369,7 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         try await settle()
         XCTAssertEqual(sut.multiStepRun?.transition, .awaitingContinuation)
 
-        await fake.setReadValues([
+        await setFinalRegisters(fake,[
             .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
         ])
         await fake.simulateNotification(characteristic: .systemState, value: 0)
@@ -314,11 +381,11 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         var operations = await fake.snapshotOps()
         XCTAssertFalse(operations.contains(.write(.targetAngle, 50)))
 
-        sleep.resume()
-        try await settle()
+        try await releaseNextStepGate(sleep)
         try await completeParameterAdjustment(fake)
 
         XCTAssertEqual(sut.phase, .readyToStart(plan.steps[1].parameters))
+        XCTAssertEqual(sleep.durations, Array(repeating: .seconds(3), count: 3))
         operations = await fake.snapshotOps()
         XCTAssertEqual(operations.filter { $0 == .write(.targetAngle, 50) }.count, 1)
     }
@@ -340,13 +407,12 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         var operations = await fake.snapshotOps()
         XCTAssertFalse(operations.contains(.write(.bootSign, 4)))
 
-        await fake.setReadValues([
+        await setFinalRegisters(fake,[
             .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
         ])
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
-        sleep.resume()
-        try await settle()
+        try await releaseNextStepGate(sleep)
         try await completeParameterAdjustment(fake)
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
@@ -363,6 +429,171 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(operations.filter { $0 == .write(.bootSign, 3) }.count, 1)
     }
 
+    func test_offlineLateGrindingBetweenSteps_doesNotClaimCurrentStepOrWriteParameters() async throws {
+        let sleep = ControlledSleep()
+        let (sut, firstFake, _) = try makeSUT(sleep: { try await sleep.sleep($0) })
+        let plan = try makeTwoStepPlan()
+        try await prepareFirstStep(sut, fake: firstFake, plan: plan)
+        await sut.start()
+        await firstFake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await firstFake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+        let secondFake = FakeTransport()
+        await setFinalRegisters(secondFake, [
+            .systemState: 1, .servoAngle: 0, .motorRPM: 1200, .feedRPM: 70
+        ])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await firstFake.simulateDisconnect()
+        try await settle()
+
+        XCTAssertEqual(sut.multiStepRun?.activeOrigin, nil)
+        XCTAssertEqual(sut.multiStepRun?.outcomes.count, 1)
+        XCTAssertEqual(sut.multiStepRun?.includesPhysicalStep, false)
+        XCTAssertEqual(sut.phase, .failure("ready.resyncRequired"))
+        let secondOperations = await secondFake.snapshotOps()
+        XCTAssertFalse(secondOperations.contains { if case .write = $0 { true } else { false } })
+    }
+
+    func test_nextStepWriteUnknown_reconnectsReadOnlyWithoutReplayingOrRestartingGate() async throws {
+        let sleep = ControlledSleep()
+        let (sut, firstFake, _) = try makeSUT(sleep: { try await sleep.sleep($0) })
+        let plan = try makeTwoStepPlan()
+        try await prepareFirstStep(sut, fake: firstFake, plan: plan)
+        await sut.start()
+        await firstFake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await setFinalRegisters(firstFake, [
+            .systemState: 0, .servoAngle: 0, .motorRPM: 1200, .feedRPM: 70
+        ])
+        await firstFake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+        await firstFake.setOnWrite { characteristic, value in
+            guard characteristic == .targetAngle, value == 50 else { return }
+            await firstFake.simulateDisconnect()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let secondFake = FakeTransport()
+        await setFinalRegisters(secondFake, [
+            .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
+        ])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        try await releaseNextStepGate(sleep)
+        try await settle()
+
+        XCTAssertEqual(sut.phase, .readyToStart(plan.steps[1].parameters))
+        XCTAssertEqual(sleep.durations, [.seconds(3), .seconds(3)])
+        let secondOperations = await secondFake.snapshotOps()
+        XCTAssertFalse(secondOperations.contains { if case .write = $0 { true } else { false } })
+    }
+
+    func test_nextStepPreflightDisconnect_restartsBothGatesBeforeWritingOnNewTransport() async throws {
+        let sleep = ControlledSleep()
+        let (sut, firstFake, _) = try makeSUT(sleep: { try await sleep.sleep($0) })
+        let plan = try makeTwoStepPlan()
+        try await prepareFirstStep(sut, fake: firstFake, plan: plan)
+        await sut.start()
+        await firstFake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await setFinalRegisters(firstFake, [
+            .systemState: 0, .servoAngle: 0, .motorRPM: 1200, .feedRPM: 70
+        ])
+        await firstFake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+        await firstFake.setOnRead { characteristic in
+            guard characteristic == .servoAngle else { return }
+            await firstFake.simulateDisconnect()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let secondFake = FakeTransport()
+        await setFinalRegisters(secondFake, [
+            .systemState: 0, .servoAngle: 0, .motorRPM: 1200, .feedRPM: 70
+        ])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        try await releaseNextStepGate(sleep)
+        try await settle()
+
+        XCTAssertEqual(sleep.durations.filter { $0 == .seconds(3) }, Array(repeating: .seconds(3), count: 3))
+        var secondOperations = await secondFake.snapshotOps()
+        XCTAssertFalse(secondOperations.contains(.write(.targetAngle, 50)))
+
+        try await releaseNextStepGate(sleep)
+        try await settle()
+
+        // 闸门帧恰为 3 秒节奏；随后最终校验的 300ms 重读可能已开始，不计入闸门断言。
+        XCTAssertEqual(sleep.durations.filter { $0 == .seconds(3) }, Array(repeating: .seconds(3), count: 4))
+        secondOperations = await secondFake.snapshotOps()
+        XCTAssertEqual(secondOperations.filter { $0 == .write(.targetAngle, 50) }.count, 1)
+        XCTAssertFalse(secondOperations.contains(.write(.bootSign, 3)))
+    }
+
+    func test_disconnectBetweenSteps_reconnectsAndRestartsBothGatesWithoutManualContinuation() async throws {
+        let sleep = ControlledSleep()
+        let currentTime = Date(timeIntervalSince1970: 30_000)
+        let (sut, firstFake, _) = try makeSUT(
+            sleep: { try await sleep.sleep($0) }, now: { currentTime }
+        )
+        let plan = try makeTwoStepPlan()
+        try await prepareFirstStep(sut, fake: firstFake, plan: plan)
+        await sut.start()
+        await firstFake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await firstFake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+        let secondFake = FakeTransport()
+        await setFinalRegisters(secondFake, [
+            .systemState: 0, .servoAngle: 0, .motorRPM: 1200, .feedRPM: 70
+        ])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await firstFake.simulateDisconnect()
+        try await settle()
+
+        XCTAssertEqual(sut.multiStepRun?.transition, .waiting(nextSyncAt: currentTime.addingTimeInterval(3)))
+        XCTAssertEqual(sleep.durations, [.seconds(3), .seconds(3)])
+        var secondOperations = await secondFake.snapshotOps()
+        XCTAssertFalse(secondOperations.contains(.write(.targetAngle, 50)))
+
+        try await releaseNextStepGate(sleep)
+        try await settle()
+
+        XCTAssertEqual(sleep.durations.filter { $0 == .seconds(3) }, [.seconds(3), .seconds(3), .seconds(3)])
+        secondOperations = await secondFake.snapshotOps()
+        XCTAssertEqual(secondOperations.filter { $0 == .write(.targetAngle, 50) }.count, 1)
+        XCTAssertFalse(secondOperations.contains(.write(.bootSign, 3)))
+    }
+
+    func test_disconnectDuringFirstAppStep_recoveryIdleKeepsRunAndStartsNextStepGate() async throws {
+        let sleep = ControlledSleep()
+        let (sut, firstFake, context) = try makeSUT(sleep: { try await sleep.sleep($0) })
+        let plan = try makeTwoStepPlan()
+        try await prepareFirstStep(sut, fake: firstFake, plan: plan)
+        await sut.start()
+        await firstFake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        let secondFake = FakeTransport()
+        await setFinalRegisters(secondFake, [
+            .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
+        ])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await firstFake.simulateDisconnect()
+        try await settle()
+
+        XCTAssertEqual(sut.multiStepRun?.outcomes.count, 1)
+        XCTAssertEqual(sut.multiStepRun?.currentStepIndex, 1)
+        XCTAssertEqual(sleep.durations, [.seconds(3)])
+        XCTAssertTrue(try context.fetch(FetchDescriptor<GrindRecord>()).isEmpty)
+        let secondWrites = await secondFake.snapshotOps().filter {
+            if case .write = $0 { return true }
+            return false
+        }
+        XCTAssertTrue(secondWrites.isEmpty)
+    }
+
     func test_appStopDuringFirstStep_createsOneIncompleteRecordAndAbandonsRemainingSteps() async throws {
         let sleep = ControlledSleep()
         let (sut, fake, context) = try makeSUT(sleep: { try await sleep.sleep($0) })
@@ -371,6 +602,7 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await settle()
+        await fake.setReadValues([.systemState: 1])
 
         try await sut.stop()
         await fake.simulateNotification(characteristic: .systemState, value: 0)
@@ -414,7 +646,7 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         XCTAssertFalse(operationsAfterEnding.contains(.write(.bootSign, 4)))
     }
 
-    func test_abandonAfterDisconnectWithoutOutcome_finishesWithoutEmptyRecordOrStop() async throws {
+    func test_endRemainingAfterDisconnectWithUnconfirmedAppSession_keepsFullScreenWithoutRecordOrStop() async throws {
         let (sut, fake, context) = try makeSUT()
         try await prepareFirstStep(sut, fake: fake, plan: makeTwoStepPlan())
         await sut.start()
@@ -426,8 +658,10 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
 
         sut.endRemainingSteps()
 
-        XCTAssertEqual(sut.phase, .completedWithoutRecord)
-        XCTAssertEqual(sut.multiStepRun?.transition, .finished(.incomplete))
+        guard case .grinding = sut.phase else {
+            return XCTFail("结果未确认的 App 会话不得被当成已完成或退出全屏")
+        }
+        XCTAssertNotEqual(sut.multiStepRun?.transition, .finished(.incomplete))
         XCTAssertTrue(try context.fetch(FetchDescriptor<GrindRecord>()).isEmpty)
         let operations = await fake.snapshotOps()
         XCTAssertFalse(operations.contains(.write(.bootSign, 4)))
@@ -440,13 +674,12 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await settle()
-        await fake.setReadValues([
+        await setFinalRegisters(fake,[
             .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
         ])
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
-        sleep.resume()
-        try await settle()
+        try await releaseNextStepGate(sleep)
         XCTAssertTrue(sut.isParameterAdjusting)
 
         sut.endRemainingSteps()
@@ -477,14 +710,13 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await settle()
         XCTAssertEqual(sut.multiStepRun?.recordingEnabledAtFirstAppStart, true)
-        await fake.setReadValues([
+        await setFinalRegisters(fake,[
             .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
         ])
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
         preferences.isRecordingEnabled = false
-        sleep.resume()
-        try await settle()
+        try await releaseNextStepGate(sleep)
         try await completeParameterAdjustment(fake)
 
         await sut.start()
@@ -604,13 +836,12 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         var operations = await newFake.snapshotOps()
         XCTAssertFalse(operations.contains { if case .write = $0 { true } else { false } })
 
-        await newFake.setReadValues([
+        await setFinalRegisters(newFake,[
             .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
         ])
         await restored.continueToNextStep()
         try await settle()
-        resumedSleep.resume()
-        try await settle()
+        try await releaseNextStepGate(resumedSleep)
         try await completeParameterAdjustment(newFake)
 
         XCTAssertEqual(restored.phase, .readyToStart(plan.steps[1].parameters))
@@ -649,12 +880,13 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         try await settle()
         await fake.simulateNotification(characteristic: .systemState, value: 2)
         try await settle()
-        await fake.setReadValues([
+        await setFinalRegisters(fake,[
             .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
         ])
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
 
+        await fake.setOneShotReadValues([.servoAngle: 0])
         await sut.retryPreparation()
         try await settle()
 
@@ -673,7 +905,7 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         try await settle()
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
-        await fake.setReadValues([
+        await setFinalRegisters(fake,[
             .systemState: 1, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
         ])
 
@@ -696,7 +928,7 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         try await settle()
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
-        await fake.setReadValues([
+        await setFinalRegisters(fake,[
             .systemState: 2, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
         ])
 
@@ -728,6 +960,88 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         XCTAssertFalse(operations.contains(.write(.targetAngle, 50)))
     }
 
+    func test_secondStepSecondIdleCheckGrinding_interruptsWithoutAutomaticRetry() async throws {
+        let sleep = ControlledSleep()
+        let (sut, fake, _) = try makeSUT(sleep: { try await sleep.sleep($0) })
+        try await prepareFirstStep(sut, fake: fake, plan: makeTwoStepPlan())
+        await sut.start()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await setFinalRegisters(fake,[
+            .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
+        ])
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+        sleep.resume()
+        try await settle()
+        await setFinalRegisters(fake,[
+            .systemState: 1, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
+        ])
+
+        sleep.resume()
+        try await settle()
+
+        XCTAssertEqual(sut.multiStepRun?.transition, .awaitingContinuation)
+        XCTAssertEqual(sut.phase, .failure("ready.resyncRequired"))
+        XCTAssertEqual(sleep.durations, [.seconds(3), .seconds(3)])
+        let operations = await fake.snapshotOps()
+        XCTAssertFalse(operations.contains(.write(.targetAngle, 50)))
+    }
+
+    func test_secondStepSecondIdleCheckUnknown_interruptsWithoutAutomaticRetry() async throws {
+        let sleep = ControlledSleep()
+        let (sut, fake, _) = try makeSUT(sleep: { try await sleep.sleep($0) })
+        try await prepareFirstStep(sut, fake: fake, plan: makeTwoStepPlan())
+        await sut.start()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await setFinalRegisters(fake,[
+            .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
+        ])
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+        sleep.resume()
+        try await settle()
+        await setFinalRegisters(fake,[
+            .systemState: 2, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
+        ])
+
+        sleep.resume()
+        try await settle()
+
+        XCTAssertEqual(sut.multiStepRun?.transition, .awaitingContinuation)
+        XCTAssertEqual(sut.phase, .failure("ready.resyncRequired"))
+        XCTAssertEqual(sleep.durations, [.seconds(3), .seconds(3)])
+        let operations = await fake.snapshotOps()
+        XCTAssertFalse(operations.contains(.write(.targetAngle, 50)))
+    }
+
+    func test_secondStepSecondIdleCheckReadFailure_interruptsWithoutAutomaticRetry() async throws {
+        let sleep = ControlledSleep()
+        let (sut, fake, _) = try makeSUT(sleep: { try await sleep.sleep($0) })
+        try await prepareFirstStep(sut, fake: fake, plan: makeTwoStepPlan())
+        await sut.start()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await setFinalRegisters(fake,[
+            .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
+        ])
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+        sleep.resume()
+        try await settle()
+        await fake.setOneShotReadFailures([.systemState])
+
+        sleep.resume()
+        try await settle()
+
+        XCTAssertEqual(sut.multiStepRun?.transition, .awaitingContinuation)
+        XCTAssertEqual(sut.phase, .failure("ready.resyncRequired"))
+        XCTAssertEqual(sleep.durations, [.seconds(3), .seconds(3)])
+        let operations = await fake.snapshotOps()
+        XCTAssertFalse(operations.contains(.write(.targetAngle, 50)))
+    }
+
     func test_currentStepSynchronizationFailure_retriesSameStepWithoutSkippingOrStarting() async throws {
         let sleep = ControlledSleep()
         let (sut, fake, context) = try makeSUT(sleep: { try await sleep.sleep($0) })
@@ -740,42 +1054,65 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await settle()
-        await fake.setReadValues([
+        await setFinalRegisters(fake,[
             .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
         ])
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
-        await fake.setWriteFailures([.targetAngle])
+        await fake.setOneShotReadFailures([.servoAngle])
 
-        sleep.resume()
-        try await settle()
+        try await releaseNextStepGate(sleep)
 
         XCTAssertEqual(sut.phase, .failure("push.not.in.place"))
         XCTAssertEqual(sut.multiStepRun?.currentStepIndex, 1)
         XCTAssertEqual(sut.multiStepRun?.outcomes.count, 1)
 
-        await fake.setWriteFailures([])
+        await fake.setReadFailures([])
+        await fake.setOneShotReadValues([.servoAngle: 0])
         await sut.retryPreparation()
         try await settle()
 
         XCTAssertEqual(
-            sleep.durations, [.seconds(3), .seconds(3)],
-            "后续段写入失败后的重试也必须重新执行完整 3 秒稳定空闲闸门"
+            sleep.durations, [.seconds(3), .seconds(3), .seconds(3)],
+            "后续段预读失败后的重试也必须从第一轮重新开始双 3 秒稳定空闲闸门"
         )
         var operations = await fake.snapshotOps()
-        XCTAssertEqual(operations.filter { $0 == .write(.targetAngle, 50) }.count, 1)
+        XCTAssertEqual(operations.filter { $0 == .write(.targetAngle, 50) }.count, 0)
 
-        sleep.resume()
-        try await settle()
+        try await releaseNextStepGate(sleep)
         try await completeParameterAdjustment(fake)
 
         XCTAssertEqual(sut.phase, .readyToStart(plan.steps[1].parameters))
         XCTAssertEqual(sut.multiStepRun?.currentStepIndex, 1)
         operations = await fake.snapshotOps()
-        XCTAssertEqual(operations.filter { $0 == .write(.targetAngle, 50) }.count, 2)
+        XCTAssertEqual(operations.filter { $0 == .write(.targetAngle, 50) }.count, 1)
         XCTAssertFalse(operations.contains(.write(.targetAngle, 80)))
         XCTAssertEqual(operations.filter { $0 == .write(.bootSign, 3) }.count, 1)
         XCTAssertTrue(try context.fetch(FetchDescriptor<GrindRecord>()).isEmpty)
+    }
+
+    func test_firstStepCompletionDiagnostic_reportsCompletedStepNumberBeforeAdvancing() async throws {
+        let diagnostics = DiagnosticLog()
+        let sleep = ControlledSleep()
+        let (sut, fake, _) = try makeSUT(
+            sleep: { try await sleep.sleep($0) }, diagnostics: diagnostics
+        )
+
+        try await prepareFirstStep(sut, fake: fake, plan: makeTwoStepPlan())
+        await sut.start()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await setFinalRegisters(fake, [
+            .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
+        ])
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+
+        let exported = await diagnostics.export()
+        XCTAssertTrue(
+            exported.contains("step=1/2"),
+            "第一段完成日志必须记 step=1/2（序号在进入等待前定格），实际：\(exported)"
+        )
     }
 
     func test_completingMultiStepRun_exportsSessionCompletionDiagnostic() async throws {
@@ -791,6 +1128,13 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         XCTAssertTrue(exported.contains("sessionCompleted"), "多段最终完成必须保留会话诊断")
     }
 
+    private func releaseNextStepGate(_ sleep: ControlledSleep) async throws {
+        sleep.resume()
+        try await settle()
+        sleep.resume()
+        try await settle()
+    }
+
     private func completeTwoAppSteps(
         _ sut: GrindSessionCoordinator, fake: FakeTransport,
         sleep: ControlledSleep, plan: GrindStepPlan,
@@ -800,14 +1144,13 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await settle()
-        await fake.setReadValues([
+        await setFinalRegisters(fake,[
             .systemState: 0, .servoAngle: 50, .motorRPM: 1200, .feedRPM: 70
         ])
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
         afterFirstStep()
-        sleep.resume()
-        try await settle()
+        try await releaseNextStepGate(sleep)
         try await completeParameterAdjustment(fake)
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
@@ -816,11 +1159,18 @@ final class MultiStepSessionCoordinatorTests: XCTestCase {
         try await settle()
     }
 
+    private func setFinalRegisters(
+        _ fake: FakeTransport, _ values: [CrystalGATT.Characteristic: UInt16]
+    ) async {
+        await fake.setReadValues(values)
+        await fake.setOneShotReadValues([.servoAngle: 0])
+    }
+
     private func prepareFirstStep(
         _ sut: GrindSessionCoordinator, fake: FakeTransport, plan: GrindStepPlan
     ) async throws {
         try await sut.connect()
-        await fake.setReadValues([
+        await setFinalRegisters(fake,[
             .systemState: 0, .servoAngle: 20, .motorRPM: 1100, .feedRPM: 60
         ])
         sut.beginPreparation(plan)

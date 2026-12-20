@@ -7,8 +7,20 @@ struct SessionView: View {
 
     let model: AppModel
     let startedAt: Date
+    @State private var stopErrorKey: String?
     @Query private var beans: [Bean]
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+
+    private func stopFromApp() {
+        stopErrorKey = nil
+        Task {
+            do {
+                try await model.coordinator.stop()
+            } catch {
+                stopErrorKey = "error.stop.failed"
+            }
+        }
+    }
 
     private var beanNames: String {
         model.profile.beanIds.compactMap { id in beans.first(where: { $0.id == id })?.name }
@@ -96,6 +108,27 @@ struct SessionView: View {
             Spacer()
 
             VStack(spacing: 10) {
+                if let sessionResultError = model.coordinator.sessionResultError {
+                    VStack(spacing: 8) {
+                        Text(LocalizedStringKey(sessionResultError))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.danger)
+                            .multilineTextAlignment(.center)
+                            .accessibilityIdentifier("session.result.error")
+                        Button("action.recheck") {
+                            Task { await model.coordinator.recheckSessionResult() }
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .accessibilityIdentifier("session.recheck")
+                    }
+                }
+                if let stopErrorKey {
+                    Text(LocalizedStringKey(stopErrorKey))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.danger)
+                        .multilineTextAlignment(.center)
+                        .accessibilityIdentifier("session.stop.error")
+                }
                 if canStopFromApp {
                     SlideActionControl(
                         tint: Theme.danger,
@@ -105,7 +138,7 @@ struct SessionView: View {
                         icon: "stop",
                         identifier: "slide.stop"
                     ) {
-                        Task { try? await model.coordinator.stop() }
+                        stopFromApp()
                     }
                     Text(run == nil ? "session.stop.message" : "multi.stop.message")
                         .font(.system(size: 11))
@@ -113,7 +146,7 @@ struct SessionView: View {
                         .multilineTextAlignment(.center)
                     if voiceOverEnabled || CommandLine.arguments.contains("-ui-testing-accessibility") {
                         Button("action.stop") {
-                            Task { try? await model.coordinator.stop() }
+                            stopFromApp()
                         }
                         .buttonStyle(SecondaryButtonStyle())
                         .accessibilityIdentifier("slide.stop.accessible")

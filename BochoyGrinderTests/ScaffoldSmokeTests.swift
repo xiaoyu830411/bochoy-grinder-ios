@@ -18,7 +18,12 @@ final class ScaffoldSmokeTests: XCTestCase {
         let strings = try XCTUnwrap(object["strings"] as? [String: Any])
         let patterns = [
             #"(?:Text|Button|Label|ProgressView|Toggle|TextField|SecureField|SoftBadge|LargeTitle|PrototypeTopBar)\(\s*"([a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)+)""#,
-            #"(?:title|titleKey|subtitle|message|confirmation|cancel):\s*"([a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)+)""#
+            #"(?:title|titleKey|subtitle|message|confirmation|cancel):\s*"([a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)+)""#,
+            // Text(条件 ? "key.a" : "key.b") 三元分支（限 Text 行，排除 accessibilityIdentifier 的跨行三元）。
+            #"\bText\([^\n]*?\?\s*"([a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)+)""#,
+            #"\bText\([^\n]*?:\s*"([a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)+)""#,
+            // 计算属性返回的 LocalizedStringKey（如 ReadyView.preparationHint）。
+            #"return "([a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)+)""#
         ].compactMap { try? NSRegularExpression(pattern: $0) }
         var missing: Set<String> = []
         let sourceRoot = root.appendingPathComponent("BochoyGrinder")

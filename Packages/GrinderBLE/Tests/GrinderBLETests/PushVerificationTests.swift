@@ -9,22 +9,23 @@ final class PushVerificationTests: XCTestCase {
 
     func test_adjustmentPushThenFinalVerification_writesThenReadsBackInOrder() async throws {
         let fake = FakeTransport()
-        await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await fake.setReadValues([.systemState: 0, .servoAngle: 0, .motorRPM: 1200, .feedRPM: 88])
         let sut = GrinderController(transport: fake)
         try await sut.pushAllForAdjustment(grind: 830, motor: 1200, feed: 88)
+        await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
         try await sut.verifyParameters(grind: 830, motor: 1200, feed: 88)
         let ops = await fake.snapshotOps()
         XCTAssertEqual(ops, [
-            .read(.systemState),
+            .read(.systemState), .read(.servoAngle), .read(.motorRPM), .read(.feedRPM),
             .write(.targetAngle, 830), .write(.bootSign, apply),
             .write(.motorRPM, 1200), .write(.feedRPM, 88),
-            .read(.servoAngle), .read(.motorRPM), .read(.feedRPM)
+            .read(.systemState), .read(.servoAngle), .read(.motorRPM), .read(.feedRPM)
         ])
     }
 
     func test_adjustmentPush_updatesSnapshotAfterWrites() async throws {
         let fake = FakeTransport()
-        await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await fake.setReadValues([.systemState: 0, .servoAngle: 0, .motorRPM: 1200, .feedRPM: 88])
         let sut = GrinderController(transport: fake)
         try await sut.pushAllForAdjustment(grind: 830, motor: 1200, feed: 88)
         let snapshot = await sut.snapshot
@@ -42,8 +43,8 @@ final class PushVerificationTests: XCTestCase {
 
         let ops = await fake.snapshotOps()
         XCTAssertEqual(ops, [
-            .read(.servoAngle), .read(.motorRPM), .read(.feedRPM)
-        ], "最终校验不轮询、不重写；真实空闲到达后只读取这一组三项值")
+            .read(.systemState), .read(.servoAngle), .read(.motorRPM), .read(.feedRPM)
+        ], "单轮最终校验先确认真实空闲，再各读取一次三项参数；不轮询、不重写")
     }
 
     func test_finalVerification_mismatchDoesNotPollParameters() async {
@@ -54,7 +55,85 @@ final class PushVerificationTests: XCTestCase {
         await XCTAssertThrowsErrorAsync(try await sut.verifyParameters(grind: 830, motor: 1200, feed: 88))
 
         let ops = await fake.snapshotOps()
-        XCTAssertEqual(ops, [.read(.servoAngle), .read(.motorRPM), .read(.feedRPM)])
+        XCTAssertEqual(ops, [
+            .read(.systemState), .read(.servoAngle), .read(.motorRPM), .read(.feedRPM)
+        ])
+    }
+
+    func test_finalVerification_whenStateIsBusy_stopsBeforeParameterReads() async {
+        let fake = FakeTransport()
+        await fake.setReadValues([
+            .systemState: 1, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        let sut = GrinderController(transport: fake)
+
+        do {
+            try await sut.verifyParameters(grind: 830, motor: 1200, feed: 88)
+            XCTFail("非空闲状态不得通过最终校验")
+        } catch let error as GrinderControllerError {
+            XCTAssertEqual(error, .unsafeParameterState(.grinding))
+        } catch {
+            XCTFail("错误类型不符：\(error)")
+        }
+
+        let ops = await fake.snapshotOps()
+        XCTAssertEqual(ops, [.read(.systemState)])
+    }
+
+    func test_finalVerification_parameterReadFailure_throwsTransportError() async {
+        let fake = FakeTransport()
+        await fake.setReadValues([.servoAngle: 830, .feedRPM: 88])
+        await fake.setReadFailures([.motorRPM])
+        let sut = GrinderController(transport: fake)
+
+        do {
+            try await sut.verifyParameters(grind: 830, motor: 1200, feed: 88)
+            XCTFail("传输失败必须明确分类")
+        } catch let error as GrinderControllerError {
+            XCTAssertEqual(error, .parameterTransportFailed(.motorRPM))
+        } catch {
+            XCTFail("错误类型不符：\(error)")
+        }
+    }
+
+    func test_finalVerification_undecodableParameter_throwsDecodeErrorInsteadOfActualZero() async {
+        let fake = FakeTransport()
+        await fake.setReadValues([.motorRPM: 1200, .feedRPM: 88])
+        await fake.setReadDataOverrides([.servoAngle: Data([0x00])])
+        let sut = GrinderController(transport: fake)
+
+        do {
+            try await sut.verifyParameters(grind: 830, motor: 1200, feed: 88)
+            XCTFail("坏字节必须作为解码错误，不得按实际值 0 报参数不一致")
+        } catch let error as GrinderControllerError {
+            XCTAssertEqual(error, .parameterDecodeFailed(.servoAngle))
+        } catch {
+            XCTFail("错误类型不符：\(error)")
+        }
+    }
+
+    func test_finalVerification_toleratesServoAngleWithinOneOfTarget() async throws {
+        for actual: UInt16 in [829, 831] {
+            let fake = FakeTransport()
+            // 真机舵机位置存在 ±1 量化抖动（工厂确认正常）；目标 830 时 829/831 均算到位。
+            await fake.setReadValues([.servoAngle: actual, .motorRPM: 1200, .feedRPM: 88])
+            let sut = GrinderController(transport: fake)
+            try await sut.verifyParameters(grind: 830, motor: 1200, feed: 88)
+        }
+    }
+
+    func test_finalVerification_throwsNotInPlace_whenServoBeyondTolerance() async {
+        let fake = FakeTransport()
+        await fake.setReadValues([.servoAngle: 832, .motorRPM: 1200, .feedRPM: 88])
+        let sut = GrinderController(transport: fake)
+        do {
+            try await sut.verifyParameters(grind: 830, motor: 1200, feed: 88)
+            XCTFail("偏差超过 ±1 仍是真实 mismatch，不得解锁启动")
+        } catch let error as GrinderControllerError {
+            XCTAssertEqual(error, .notInPlace(characteristic: .servoAngle, expected: 830, actual: 832))
+        } catch {
+            XCTFail("错误类型不符：\(error)")
+        }
     }
 
     func test_finalVerification_throwsNotInPlace_whenServoMismatch() async {
@@ -107,7 +186,7 @@ final class PushVerificationTests: XCTestCase {
         await XCTAssertThrowsErrorAsync(try await sut.pushAllForAdjustment(grind: 830, motor: 1200, feed: 88))
         let ops = await fake.snapshotOps()
         XCTAssertEqual(ops, [
-            .read(.systemState),
+            .read(.systemState), .read(.servoAngle), .read(.motorRPM), .read(.feedRPM),
             .write(.targetAngle, 830), .write(.bootSign, apply), .write(.motorRPM, 1200)
         ], "写阶段失败即中断，不进入回读（§8 部分成功不回滚）")
     }

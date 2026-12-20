@@ -32,10 +32,34 @@ final class PrototypeNavigationUITests: XCTestCase {
         pair.tap()
         let onboarding = app.descendants(matching: .any)["screen.onboarding"]
         XCTAssertTrue(onboarding.waitForNonExistence(timeout: 5), "配对成功后必须关闭首次向导")
+        let offer = app.descendants(matching: .any)["profiles.association.offer"]
+        XCTAssertTrue(offer.waitForExistence(timeout: 3))
+        offer.buttons["暂不关联"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["screen.drinks"].waitForExistence(timeout: 2))
 
         app.buttons["nav.settings"].tap()
         XCTAssertTrue(app.staticTexts["吧台测试"].firstMatch.waitForExistence(timeout: 3))
+    }
+
+    @MainActor
+    func test_newPairingOffer_acceptMakesUnassignedProfileSendable() {
+        let app = launchApp(onboarding: true)
+        let device = app.buttons["onboarding.device.CRYSTAL-A12"]
+        XCTAssertTrue(device.waitForExistence(timeout: 5))
+        device.tap()
+        app.buttons["onboarding.pair"].tap()
+        let offer = app.descendants(matching: .any)["profiles.association.offer"]
+        XCTAssertTrue(offer.waitForExistence(timeout: 5))
+        XCTAssertTrue(offer.staticTexts["厨房磨豆机"].exists)
+
+        offer.buttons["全部关联"].tap()
+
+        XCTAssertTrue(offer.waitForNonExistence(timeout: 3))
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        let send = app.buttons["发送到磨豆机"]
+        XCTAssertTrue(send.waitForExistence(timeout: 3))
+        XCTAssertTrue(send.isEnabled)
     }
 
     @MainActor
@@ -269,6 +293,89 @@ final class PrototypeNavigationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["slide.start.accessible"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
         capture("ready-physical-only")
+    }
+
+    @MainActor
+    func test_paramsView_allowsOnDemandSendWithoutPriorConnection() {
+        let app = launchApp()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+
+        XCTAssertFalse(app.buttons["params.reconnect"].exists)
+        let send = app.buttons["发送到磨豆机"]
+        XCTAssertTrue(send.waitForExistence(timeout: 3))
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        XCTAssertTrue(app.staticTexts["第 1 段已准备好"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func test_sendingWhileOffline_showsConnectingAndChecking() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-slow-connect"]
+        app.launch()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
+
+        XCTAssertTrue(
+            app.staticTexts["正在连接并检查…"].waitForExistence(timeout: 3),
+            "离线发送进入按需建连时必须给出连接并检查中的反馈"
+        )
+        XCTAssertTrue(app.staticTexts["第 1 段已准备好"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    func test_readyView_offlineReadyStartsOnDemandWithoutReconnectButton() {
+        let app = launchApp(additionalArguments: [
+            "-ui-testing-accessibility", "-ui-testing-disconnect-after-ready"
+        ])
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
+
+        XCTAssertTrue(app.staticTexts["第 1 段已准备好"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["ready.reconnect"].exists)
+        let start = app.buttons["slide.start.accessible"]
+        XCTAssertTrue(start.isEnabled)
+        start.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["session.elapsed.value"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func test_singleStepStartWriteDisconnect_staysReadyWithUnconfirmedWithoutRestoringSession() {
+        let app = launchApp(additionalArguments: [
+            "-ui-testing-accessibility", "-ui-testing-slow-start", "-ui-testing-disconnect-during-start"
+        ])
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
+        XCTAssertTrue(app.staticTexts["第 1 段已准备好"].waitForExistence(timeout: 8))
+
+        app.buttons["slide.start.accessible"].tap()
+
+        // 启动写结果未知：只读恢复后从未见 SYS1 直接新鲜 SYS0，提示「启动结果未确认」，
+        // 留在准备页等待手动重试，不伪造旧会话也不回参数页（ADR 0019）。
+        XCTAssertTrue(
+            app.staticTexts["第 1 段已准备好"].waitForExistence(timeout: 8),
+            "结果未确认留在准备页，不退回参数页"
+        )
+        let alert = app.alerts["启动结果未确认，可手动重试。"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        XCTAssertFalse(
+            app.descendants(matching: .any)["session.elapsed.value"].exists,
+            "启动结果未确认不得恢复为会话"
+        )
+        alert.buttons["好"].tap()
+        XCTAssertTrue(app.buttons["slide.start.accessible"].isEnabled, "关闭提示后可在准备页重试")
     }
 
     @MainActor
@@ -741,7 +848,7 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
-    func test_startFailure_staysOnReadyScreenAndAllowsRetry() {
+    func test_startResultUnconfirmed_staysOnReadyScreenAndAllowsRetry() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-accessibility", "-ui-testing-start-failure"]
         app.launch()
@@ -749,17 +856,18 @@ final class PrototypeNavigationUITests: XCTestCase {
 
         app.buttons["slide.start.accessible"].tap()
 
-        let alert = app.alerts["启动失败"]
+        // 启动写结果未知走只读恢复：从未见 SYS1 直接新鲜 SYS0 提示「启动结果未确认」（ADR 0019）。
+        let alert = app.alerts["启动结果未确认，可手动重试。"]
         XCTAssertTrue(alert.waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["研磨参数已装填"].exists, "启动失败不得退回参数页")
-        capture("ready-start-failure")
+        XCTAssertTrue(app.staticTexts["研磨参数已装填"].exists, "启动结果未确认不得退回参数页")
+        capture("ready-start-unconfirmed")
         alert.buttons["好"].tap()
         XCTAssertTrue(app.staticTexts["研磨参数已装填"].waitForExistence(timeout: 2))
         XCTAssertTrue(app.buttons["slide.start.accessible"].isEnabled, "关闭提示后可在准备页重试")
     }
 
     @MainActor
-    func test_sendFailure_staysOnReadyScreenAndManualRetryDoesNotStart() {
+    func test_unconfirmedSendResult_rechecksReadOnlyWithoutStarting() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-send-failure-once"]
         app.launch()
@@ -772,12 +880,13 @@ final class PrototypeNavigationUITests: XCTestCase {
         app.buttons["发送到磨豆机"].tap()
 
         XCTAssertTrue(app.staticTexts["同步失败"].waitForExistence(timeout: 4), "同步失败必须留在准备页")
-        XCTAssertTrue(app.buttons["ready.retry"].exists)
+        XCTAssertTrue(app.buttons["ready.recheck"].waitForExistence(timeout: 2))
+        XCTAssertFalse(app.buttons["ready.retry"].exists)
         XCTAssertFalse(app.textFields["countdown.value"].exists, "同步失败不得退回参数页")
         XCTAssertFalse(app.buttons["slide.start.handle"].isEnabled)
         XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
 
-        app.buttons["ready.retry"].tap()
+        app.buttons["ready.recheck"].tap()
 
         XCTAssertTrue(app.staticTexts["第 1 段已准备好"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists, "重新同步仍然不得启动研磨")
@@ -1132,6 +1241,68 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
+    func test_stopWriteFailure_showsStopErrorAndKeepsSessionScreen() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-accessibility", "-ui-testing-stop-failure"]
+        app.launch()
+        openReadyForStart(in: app)
+        app.buttons["slide.start.accessible"].tap()
+        XCTAssertTrue(app.staticTexts["研磨中"].waitForExistence(timeout: 5))
+
+        app.buttons["slide.stop.accessible"].tap()
+
+        XCTAssertTrue(
+            app.staticTexts["停止失败，请检查设备状态后重试。"].waitForExistence(timeout: 5),
+            "停止失败必须给出可见反馈，不得静默吞掉异常"
+        )
+        XCTAssertTrue(app.descendants(matching: .any)["session.stop.error"].exists)
+        XCTAssertTrue(
+            app.descendants(matching: .any)["session.elapsed.value"].exists,
+            "停止失败必须保留会话全屏"
+        )
+    }
+
+    @MainActor
+    func test_readyScreen_connectFailure_showsRetryConnectionWithGuidance() {
+        let app = launchApp(additionalArguments: ["-ui-testing-send-connect-fail"])
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        app.buttons["发送到磨豆机"].tap()
+
+        XCTAssertTrue(
+            app.staticTexts["连接磨豆机失败，请重试"].waitForExistence(timeout: 10),
+            "建连失败不得再把用户指去设置页"
+        )
+        let retry = app.buttons["ready.retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        XCTAssertEqual(retry.label, "重试连接", "建连失败的恢复入口应叫重试连接；动作与重新同步相同（自动按需建连）")
+    }
+
+    @MainActor
+    func test_sessionUnconfirmed_keepsFullScreenWithReadOnlyRecheck() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-in-memory", "-ui-testing-accessibility",
+            "-ui-testing-disconnect-during-session", "-ui-testing-demo-reconnect-fail"
+        ]
+        app.launch()
+        openReadyForStart(in: app)
+        app.buttons["slide.start.accessible"].tap()
+        XCTAssertTrue(app.staticTexts["研磨中"].waitForExistence(timeout: 5))
+
+        XCTAssertTrue(
+            app.staticTexts["会话状态确认失败。"].waitForExistence(timeout: 8),
+            "连续三次无法确认会话状态时必须显示确认失败"
+        )
+        XCTAssertTrue(app.descendants(matching: .any)["session.recheck"].exists)
+        XCTAssertTrue(
+            app.descendants(matching: .any)["session.elapsed.value"].exists,
+            "确认失败不得退出会话全屏，也不得当成研磨完成"
+        )
+    }
+
+    @MainActor
     func test_readyScreen_matchesPrototypeDeviceCardAndSlide() {
         let app = launchApp()
         openReadyForStart(in: app)
@@ -1209,97 +1380,6 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
-    func test_coldLaunchReconnect_automaticallyConnectsWithoutShowingPrompt() {
-        let app = XCUIApplication()
-        app.launchArguments = [
-            "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-reconnect"
-        ]
-        app.launch()
-
-        XCTAssertTrue(app.buttons["新建饮品"].waitForExistence(timeout: 6))
-        XCTAssertFalse(app.descendants(matching: .any)["reconnect.prompt"].waitForExistence(timeout: 1))
-        app.buttons["nav.settings"].tap()
-        for name in ["吧台磨", "手冲磨"] {
-            let cell = app.cells.containing(.staticText, identifier: name).firstMatch
-            XCTAssertTrue(cell.staticTexts["已连接"].waitForExistence(timeout: 3))
-        }
-    }
-
-    @MainActor
-    func test_reconnectTimeout_promptUsesSixtyPercentScreenHeight() {
-        let app = XCUIApplication()
-        app.launchArguments = [
-            "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-reconnect",
-            "-ui-testing-reconnect-fail-once"
-        ]
-        app.launch()
-
-        let sheet = app.descendants(matching: .any)["reconnect.sheet"]
-        XCTAssertTrue(sheet.waitForExistence(timeout: 6))
-        let screenHeight = app.windows.firstMatch.frame.height
-        XCTAssertEqual(sheet.frame.height, screenHeight * 0.6, accuracy: screenHeight * 0.06)
-    }
-
-    @MainActor
-    func test_coldLaunchReconnect_listsAllPairedAndIgnoreKeepsLibraryAccessible() {
-        let app = XCUIApplication()
-        app.launchArguments = [
-            "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-reconnect",
-            "-ui-testing-reconnect-fail-once"
-        ]
-        app.launch()
-
-        let prompt = app.descendants(matching: .any)["reconnect.prompt"]
-        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
-        XCTAssertTrue(prompt.staticTexts["吧台磨"].exists)
-        XCTAssertTrue(prompt.staticTexts["手冲磨"].exists)
-        prompt.buttons["忽略"].tap()
-        XCTAssertFalse(prompt.exists)
-        XCTAssertTrue(app.buttons["新建饮品"].waitForExistence(timeout: 3))
-    }
-
-    @MainActor
-    func test_coldLaunchReconnect_connectOneRemovesItAndKeepsOtherDevicePending() {
-        let app = XCUIApplication()
-        app.launchArguments = [
-            "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-reconnect",
-            "-ui-testing-reconnect-fail-once"
-        ]
-        app.launch()
-        let prompt = app.descendants(matching: .any)["reconnect.prompt"]
-        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
-
-        prompt.buttons["连接吧台磨"].tap()
-
-        XCTAssertTrue(prompt.staticTexts["吧台磨"].waitForNonExistence(timeout: 5), "已连接设备必须立即从重连列表移除")
-        XCTAssertFalse(prompt.staticTexts["已连接"].exists, "重连弹窗不再确认已连接状态")
-        XCTAssertTrue(prompt.staticTexts["手冲磨"].exists)
-        XCTAssertTrue(prompt.buttons["连接手冲磨"].exists)
-    }
-
-    @MainActor
-    func test_coldLaunchReconnect_connectAllRestoresEveryDevice() {
-        let app = XCUIApplication()
-        app.launchArguments = [
-            "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-reconnect",
-            "-ui-testing-reconnect-fail-once"
-        ]
-        app.launch()
-        let prompt = app.descendants(matching: .any)["reconnect.prompt"]
-        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
-
-        prompt.buttons["全部连接"].tap()
-
-        XCTAssertTrue(app.buttons["新建饮品"].waitForExistence(timeout: 6))
-        XCTAssertTrue(prompt.waitForNonExistence(timeout: 3))
-        app.buttons["nav.settings"].tap()
-        for name in ["吧台磨", "手冲磨"] {
-            let cell = app.cells.containing(.staticText, identifier: name).firstMatch
-            XCTAssertTrue(cell.staticTexts["已连接"].waitForExistence(timeout: 3), "\(name) 必须恢复连接")
-        }
-    }
-
-    @MainActor
     func test_settingsInlineRetry_disconnectsAndReturnsToRetry() {
         let app = launchApp()
         app.buttons["nav.settings"].tap()
@@ -1334,6 +1414,45 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
+    func test_settingsPairing_tapKeepsSheetOpenShowingConnectingAndBlocksRepeat() {
+        let app = launchApp(
+            onboarding: true,
+            additionalArguments: ["-ui-testing-reconnect-always-fail", "-ui-testing-pairing-slow"]
+        )
+        openSettingsPairingAfterSkippingOnboarding(in: app)
+        let device = app.buttons["settings.pairing.device.CRYSTAL-A12"]
+        XCTAssertTrue(device.waitForExistence(timeout: 5))
+
+        device.tap()
+
+        let pairing = app.descendants(matching: .any)["settings.pairing.sheet"]
+        XCTAssertTrue(pairing.exists)
+        XCTAssertFalse(device.isEnabled)
+        XCTAssertEqual(device.value as? String, "连接中…")
+    }
+
+    @MainActor
+    func test_settingsPairing_failureShowsInlineErrorAndRetrySucceedsThenDismisses() {
+        let app = launchApp(
+            onboarding: true,
+            // 自动重试一次后仍失败才显示内联错误；随后手动重试成功。
+            additionalArguments: ["-ui-testing-reconnect-fail-twice", "-ui-testing-pairing-slow"]
+        )
+        openSettingsPairingAfterSkippingOnboarding(in: app)
+        let device = app.buttons["settings.pairing.device.CRYSTAL-A12"]
+        XCTAssertTrue(device.waitForExistence(timeout: 5))
+        device.tap()
+        let pairing = app.descendants(matching: .any)["settings.pairing.sheet"]
+        XCTAssertTrue(app.staticTexts["settings.pairing.error"].waitForExistence(timeout: 10))
+        XCTAssertTrue(pairing.exists)
+
+        device.tap()
+
+        XCTAssertTrue(pairing.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["profiles.association.offer"].waitForExistence(timeout: 3))
+    }
+
+    @MainActor
     func test_settingsDiagnostics_opensLocalShareSheet() {
         let app = launchApp()
         app.buttons["nav.settings"].tap()
@@ -1361,6 +1480,202 @@ final class PrototypeNavigationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["吧台磨"].exists)
         toggle.tap()
         XCTAssertTrue(app.staticTexts["吧台磨"].waitForExistence(timeout: 2))
+    }
+
+    @MainActor
+    func test_settingsGrinderSwipe_setsDefaultWithoutDeletingEitherDevice() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-multiple-grinders"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        let first = app.cells.containing(.staticText, identifier: "吧台磨").firstMatch
+        let second = app.cells.containing(.staticText, identifier: "手冲磨").firstMatch
+        XCTAssertTrue(first.staticTexts["默认"].exists)
+        XCTAssertFalse(second.staticTexts["默认"].exists)
+
+        second.swipeLeft()
+        app.buttons["设为默认手冲磨"].tap()
+
+        XCTAssertTrue(second.staticTexts["默认"].waitForExistence(timeout: 3))
+        XCTAssertFalse(first.staticTexts["默认"].exists)
+        XCTAssertTrue(first.staticTexts["吧台磨"].exists)
+        XCTAssertTrue(second.staticTexts["手冲磨"].exists)
+    }
+
+    @MainActor
+    func test_deletedPairedGrinder_doesNotRemainInDiscoveryList() {
+        let app = launchApp(onboarding: true)
+        let device = app.buttons["onboarding.device.CRYSTAL-A12"]
+        XCTAssertTrue(device.waitForExistence(timeout: 5))
+        device.tap()
+        app.buttons["onboarding.pair"].tap()
+        let offer = app.descendants(matching: .any)["profiles.association.offer"]
+        XCTAssertTrue(offer.waitForExistence(timeout: 5))
+        offer.buttons["暂不关联"].tap()
+        app.buttons["nav.settings"].tap()
+        app.cells.containing(.staticText, identifier: "厨房磨豆机").firstMatch.swipeLeft()
+        app.buttons["删除厨房磨豆机"].tap()
+        let deletion = app.descendants(matching: .any)["grinder.delete.sheet"]
+        XCTAssertTrue(deletion.waitForExistence(timeout: 3))
+        deletion.buttons["删除磨豆机"].tap()
+        XCTAssertTrue(app.staticTexts["厨房磨豆机"].waitForNonExistence(timeout: 3))
+
+        app.buttons["配对磨豆机"].tap()
+
+        let pairing = app.descendants(matching: .any)["settings.pairing.sheet"]
+        XCTAssertTrue(pairing.waitForExistence(timeout: 3))
+        XCTAssertFalse(pairing.staticTexts["CRYSTAL-A12"].exists)
+    }
+
+    @MainActor
+    func test_deleteDefaultWithOneRemaining_automaticallyPromotesIt() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-multiple-grinders"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        app.cells.containing(.staticText, identifier: "吧台磨").firstMatch.swipeLeft()
+        app.buttons["删除吧台磨"].tap()
+        let sheet = app.descendants(matching: .any)["grinder.delete.sheet"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 3))
+        XCTAssertFalse(sheet.buttons["grinder.delete.default.picker"].exists)
+
+        sheet.buttons["删除磨豆机"].tap()
+
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 3))
+        let remaining = app.cells.containing(.staticText, identifier: "手冲磨").firstMatch
+        XCTAssertTrue(remaining.staticTexts["默认"].waitForExistence(timeout: 3))
+    }
+
+    @MainActor
+    func test_deleteDefaultWithMultipleRemaining_requiresSelectionAndAppliesChoice() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-in-memory", "-ui-testing-multiple-grinders", "-ui-testing-three-grinders"
+        ]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        app.cells.containing(.staticText, identifier: "吧台磨").firstMatch.swipeLeft()
+        app.buttons["删除吧台磨"].tap()
+        let sheet = app.descendants(matching: .any)["grinder.delete.sheet"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 3))
+        let confirm = sheet.buttons["删除磨豆机"]
+        XCTAssertFalse(confirm.isEnabled)
+
+        sheet.buttons["grinder.delete.default.picker"].tap()
+        app.buttons["意式磨"].tap()
+        XCTAssertTrue(confirm.isEnabled)
+        confirm.tap()
+
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["吧台磨"].waitForNonExistence(timeout: 3))
+        let replacement = app.cells.containing(.staticText, identifier: "意式磨").firstMatch
+        let other = app.cells.containing(.staticText, identifier: "手冲磨").firstMatch
+        XCTAssertTrue(replacement.staticTexts["默认"].waitForExistence(timeout: 3))
+        XCTAssertFalse(other.staticTexts["默认"].exists)
+    }
+
+    @MainActor
+    func test_settingsDeleteGrinder_withoutTransferLeavesProfileUnassigned() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-multiple-grinders"]
+        app.launch()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.cells.containing(.staticText, identifier: "拿铁标准").firstMatch.swipeLeft()
+        app.buttons["编辑"].tap()
+        app.buttons["parameter.grinder.picker"].tap()
+        app.buttons["手冲磨"].tap()
+        app.buttons["parameter.save"].tap()
+        app.buttons["prototype.back"].tap()
+        app.buttons["prototype.back"].tap()
+        app.buttons["nav.settings"].tap()
+        app.cells.containing(.staticText, identifier: "手冲磨").firstMatch.swipeLeft()
+        app.buttons["删除手冲磨"].tap()
+        let sheet = app.descendants(matching: .any)["grinder.delete.sheet"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 3))
+
+        sheet.buttons["删除磨豆机"].tap()
+
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 3))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+        let send = app.buttons["发送到磨豆机"]
+        XCTAssertTrue(send.waitForExistence(timeout: 3))
+        XCTAssertFalse(send.isEnabled)
+        app.swipeUp()
+        XCTAssertTrue(app.staticTexts["需先关联磨豆机"].exists)
+    }
+
+    @MainActor
+    func test_settingsDeleteGrinder_transfersProfilesToSelectedGrinder() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-multiple-grinders"]
+        app.launch()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.cells.containing(.staticText, identifier: "拿铁标准").firstMatch.swipeLeft()
+        app.buttons["编辑"].tap()
+        app.buttons["parameter.grinder.picker"].tap()
+        app.buttons["手冲磨"].tap()
+        app.buttons["parameter.save"].tap()
+        app.buttons["prototype.back"].tap()
+        app.buttons["prototype.back"].tap()
+        app.buttons["nav.settings"].tap()
+        app.cells.containing(.staticText, identifier: "手冲磨").firstMatch.swipeLeft()
+        app.buttons["删除手冲磨"].tap()
+        let sheet = app.descendants(matching: .any)["grinder.delete.sheet"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 3))
+
+        sheet.buttons["grinder.delete.transfer.picker"].tap()
+        app.buttons["吧台磨"].tap()
+        sheet.buttons["删除磨豆机"].tap()
+
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["手冲磨"].waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["吧台磨"].exists)
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.cells.containing(.staticText, identifier: "拿铁标准").firstMatch.swipeLeft()
+        app.buttons["编辑"].tap()
+        let grinder = app.buttons["parameter.grinder.picker"]
+        XCTAssertTrue(grinder.waitForExistence(timeout: 3))
+        XCTAssertEqual(grinder.value as? String, "吧台磨")
+    }
+
+    @MainActor
+    func test_settingsDeleteGrinder_confirmRemovesOnlySelectedDevice() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-multiple-grinders"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        app.cells.containing(.staticText, identifier: "手冲磨").firstMatch.swipeLeft()
+        app.buttons["删除手冲磨"].tap()
+        let sheet = app.descendants(matching: .any)["grinder.delete.sheet"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 3))
+
+        sheet.buttons["删除磨豆机"].tap()
+
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["手冲磨"].waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["吧台磨"].waitForExistence(timeout: 3))
+    }
+
+    @MainActor
+    func test_settingsDeleteGrinder_cancelKeepsRegistration() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-multiple-grinders"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        let row = app.cells.containing(.staticText, identifier: "手冲磨").firstMatch
+        row.swipeLeft()
+        app.buttons["删除手冲磨"].tap()
+
+        let sheet = app.descendants(matching: .any)["grinder.delete.sheet"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 3))
+        sheet.buttons["取消"].tap()
+
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["手冲磨"].exists)
+        XCTAssertTrue(app.staticTexts["吧台磨"].exists)
     }
 
     @MainActor
@@ -1401,7 +1716,7 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
-    func test_newProfileWithMultipleGrinders_inlineAddActionOpensSettings() {
+    func test_newProfileWithMultipleGrinders_skipsSelectionAndUsesDefault() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-multiple-grinders"]
         app.launch()
@@ -1412,10 +1727,49 @@ final class PrototypeNavigationUITests: XCTestCase {
         name.typeText("双机配置")
         app.buttons["继续"].tap()
 
-        let add = app.buttons["添加新的磨豆机"]
-        XCTAssertTrue(add.waitForExistence(timeout: 3))
-        add.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["screen.settings"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["保存研磨配置"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["添加新的磨豆机"].exists)
+        XCTAssertFalse(app.buttons["使用这台磨豆机"].exists)
+    }
+
+    @MainActor
+    func test_structureEditing_changesAndPersistsProfileGrinder() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-multiple-grinders"]
+        app.launch()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.cells.containing(.staticText, identifier: "拿铁标准").firstMatch.swipeLeft()
+        app.buttons["编辑"].tap()
+
+        let picker = app.buttons["parameter.grinder.picker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 3))
+        picker.tap()
+        app.buttons["手冲磨"].tap()
+        app.buttons["parameter.save"].tap()
+        app.buttons["prototype.back"].tap()
+        app.cells.containing(.staticText, identifier: "拿铁标准").firstMatch.swipeLeft()
+        app.buttons["编辑"].tap()
+
+        XCTAssertTrue(picker.waitForExistence(timeout: 3))
+        XCTAssertEqual(picker.value as? String, "手冲磨")
+    }
+
+    @MainActor
+    func test_unassignedProfile_disablesSendAndExplainsAssociationRequired() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-in-memory", "-ui-testing-multiple-grinders"]
+        app.launch()
+        app.buttons["nav.settings"].tap()
+        app.buttons["重试"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["nav.drinks"].tap()
+        app.buttons.containing(.staticText, identifier: "拿铁").firstMatch.tap()
+        app.staticTexts["拿铁标准"].tap()
+
+        let send = app.buttons["发送到磨豆机"]
+        XCTAssertTrue(send.waitForExistence(timeout: 3))
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertTrue(app.staticTexts["需先关联磨豆机"].exists)
     }
 
     @MainActor
@@ -1439,6 +1793,29 @@ final class PrototypeNavigationUITests: XCTestCase {
         XCTAssertFalse(app.textFields["countdown.value"].exists, "同步过程应展示在准备页，而不是参数页")
         XCTAssertFalse(app.staticTexts["第 1 段已准备好"].exists, "校验完成前不得提前显示已就绪")
         XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists, "发送不得进入研磨倒计时")
+    }
+
+    @MainActor
+    func test_adjustmentStateReadFailures_showRecheckWithoutStartOrStopWhileGrinding() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-in-memory", "-ui-testing-accessibility",
+            "-ui-testing-slow-parameter-adjustment", "-ui-testing-adjustment-state-read-failures"
+        ]
+        app.launch()
+        sendCurrentProfile(in: app)
+
+        // 命令已确认但连续读不到状态结果：只读“重新检查”，不提供四写重发。
+        XCTAssertTrue(app.staticTexts["同步失败"].waitForExistence(timeout: 2))
+        let recheck = app.buttons["ready.recheck"]
+        XCTAssertTrue(recheck.exists)
+        XCTAssertTrue(recheck.isEnabled)
+        XCTAssertFalse(app.buttons["ready.retry"].exists)
+        XCTAssertFalse(app.staticTexts["磨豆中"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["slide.start.track"].exists)
+        XCTAssertFalse(app.buttons["slide.start.accessible"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["slide.stop.track"].exists)
+        XCTAssertFalse(app.buttons["slide.stop.accessible"].exists)
     }
 
     @MainActor
@@ -1539,6 +1916,38 @@ final class PrototypeNavigationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["第 1 段已准备好"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.descendants(matching: .any)["ready.parameters.pending"].exists)
         XCTAssertTrue(app.buttons["slide.start.handle"].isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+    }
+
+    @MainActor
+    func test_resendingUnchangedParameters_showsAlreadyInPlaceWithoutStarting() {
+        let app = launchApp(additionalArguments: ["-ui-testing-accessibility"])
+        openReadyForStart(in: app)
+        app.buttons["prototype.back"].tap()
+        XCTAssertTrue(app.buttons["profile.disclosure"].waitForExistence(timeout: 3))
+        app.buttons["profile.disclosure"].tap()
+        let send = app.buttons["发送到磨豆机"]
+        XCTAssertTrue(send.waitForExistence(timeout: 3))
+
+        send.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["ready.alreadyInPlace"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["slide.start.accessible"].isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
+    }
+
+    @MainActor
+    func test_delayedFinalServoReadback_becomesReadyWithoutResendError() {
+        let app = launchApp(additionalArguments: [
+            "-ui-testing-accessibility", "-ui-testing-delayed-final-servo-readback"
+        ])
+
+        openReadyForStart(in: app)
+
+        XCTAssertTrue(app.staticTexts["第 1 段已准备好"].exists)
+        XCTAssertFalse(app.buttons["ready.retry"].exists)
+        XCTAssertFalse(app.staticTexts["同步失败"].exists)
+        XCTAssertTrue(app.buttons["slide.start.accessible"].isEnabled)
         XCTAssertFalse(app.descendants(matching: .any)["session.countdown.value"].exists)
     }
 
@@ -2113,9 +2522,21 @@ final class PrototypeNavigationUITests: XCTestCase {
     }
 
     @MainActor
-    private func launchApp(onboarding: Bool = false) -> XCUIApplication {
+    private func openSettingsPairingAfterSkippingOnboarding(in app: XCUIApplication) {
+        let skip = app.buttons["先逛逛"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 5))
+        skip.tap()
+        app.buttons["nav.settings"].tap()
+        app.buttons["配对磨豆机"].tap()
+        let scan = app.buttons["扫描"]
+        XCTAssertTrue(scan.waitForExistence(timeout: 3))
+        scan.tap()
+    }
+
+    @MainActor
+    private func launchApp(onboarding: Bool = false, additionalArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-ui-testing-in-memory"]
+        app.launchArguments = ["-ui-testing-in-memory"] + additionalArguments
         if onboarding { app.launchArguments.append("-ui-testing-onboarding") }
         app.launch()
         return app

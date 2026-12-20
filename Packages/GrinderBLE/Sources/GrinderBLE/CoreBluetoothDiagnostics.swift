@@ -8,6 +8,7 @@ enum CoreBluetoothEvent {
     case scanFailed(error: any Error)
     case scanStopped
     case discovered(id: UUID, name: String, rssi: Int)
+    case rawDiscovered(id: UUID, name: String?, rssi: Int)
     case connectStarted(id: UUID)
     case connectSucceeded(id: UUID)
     case connectFailed(id: UUID, error: (any Error)?)
@@ -42,6 +43,9 @@ struct CoreBluetoothDiagnostics {
             write(.info, "SCAN", "stopped")
         case .discovered(let id, let name, let rssi):
             write(.info, "DISCOVERY", "device=\(name) id=\(id.uuidString) rssi=\(rssi)")
+        case .rawDiscovered(let id, let name, let rssi):
+            // 过滤前的原始发现（含被丢弃设备）：区分「没广播」与「被过滤」；name=nil 表示首帧无名。
+            write(.debug, "DISCOVERY", "raw id=\(id.uuidString) name=\(name ?? "nil") rssi=\(rssi)")
         case .connectStarted(let id):
             write(.info, "CONNECT", "started id=\(id.uuidString)")
         case .connectSucceeded(let id):

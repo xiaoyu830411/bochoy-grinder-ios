@@ -118,6 +118,19 @@ final class MultiStepUITests: XCTestCase {
     }
 
     @MainActor
+    func test_structureEditing_grinderCardMatchesAddStepHorizontalBounds() {
+        let app = launchApp()
+        openDefaultProfileForStructureEditing(in: app)
+        let add = app.buttons["parameter.step.add"]
+        let grinderCard = app.otherElements["parameter.grinder.card"]
+        XCTAssertTrue(add.waitForExistence(timeout: 2))
+        XCTAssertTrue(grinderCard.waitForExistence(timeout: 2))
+
+        XCTAssertEqual(grinderCard.frame.minX, add.frame.minX, accuracy: 0.5)
+        XCTAssertEqual(grinderCard.frame.maxX, add.frame.maxX, accuracy: 0.5)
+    }
+
+    @MainActor
     func test_structureEditing_replacesHeaderSaveAndSendWithBottomSave() {
         let app = launchApp()
         openDefaultProfileForStructureEditing(in: app)
@@ -314,6 +327,32 @@ final class MultiStepUITests: XCTestCase {
     }
 
     @MainActor
+    func test_multiStepFullScreen_disconnectDuringWait_autoRecoversPreservesSnapshotAndBackConfirmation() {
+        let app = launchApp(extra: [
+            "-ui-testing-multi-step-fast", "-ui-testing-disconnect-during-second-wait"
+        ])
+        prepareTwoStepRun(in: app)
+        startFirstStep(in: app)
+
+        // 段间断连没有页内重连入口：按需重连自动重做双闸门并继续原同步（ADR 0019）。
+        XCTAssertFalse(app.buttons["ready.reconnect"].waitForExistence(timeout: 2))
+        waitForSecondStepReady(in: app, timeout: 12)
+        XCTAssertFalse(
+            app.staticTexts["下一段需要手动继续"].exists,
+            "段间断连自动恢复不得要求手动继续"
+        )
+
+        let backs = app.buttons.matching(identifier: "prototype.back")
+        backs.element(boundBy: backs.count - 1).tap()
+        XCTAssertTrue(app.staticTexts["放弃本次研磨？"].waitForExistence(timeout: 2))
+        app.buttons["取消"].tap()
+        XCTAssertTrue(
+            app.staticTexts["第 2 段已准备好"].waitForExistence(timeout: 2),
+            "取消放弃必须保留本次多段运行"
+        )
+    }
+
+    @MainActor
     func test_physicalInterruptionDuringWait_requiresManualContinuationAndFreshDelay() {
         let app = launchApp(extra: [
             "-ui-testing-multi-step-fast", "-ui-testing-multi-interrupt-wait",
@@ -461,8 +500,8 @@ final class MultiStepUITests: XCTestCase {
     }
 
     @MainActor
-    private func waitForSecondStepReady(in app: XCUIApplication) {
-        XCTAssertTrue(app.staticTexts["第 2 段已准备好"].waitForExistence(timeout: 8))
+    private func waitForSecondStepReady(in app: XCUIApplication, timeout: TimeInterval = 8) {
+        XCTAssertTrue(app.staticTexts["第 2 段已准备好"].waitForExistence(timeout: timeout))
         XCTAssertEqual(app.staticTexts["ready.step.dose.value"].label, "22 g")
         let start = app.buttons["slide.start.accessible"].firstMatch
         XCTAssertTrue(start.waitForExistence(timeout: 4))

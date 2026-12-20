@@ -118,11 +118,16 @@ public final class CoreBluetoothTransport: NSObject, GATTTransport, @unchecked S
     }
 
     public func stopScan() {
-        diagnostics.record(.scanStopped)
         central.stopScan()
-        lock.withLock {
+        // connect 等路径会前置调用 stopScan；只有真在扫描时才记录，避免日志出现无对应 started 的 stopped。
+        let wasScanning = lock.withLock {
+            let active = scanContinuation != nil
             scanContinuation?.finish()
             scanContinuation = nil
+            return active
+        }
+        if wasScanning {
+            diagnostics.record(.scanStopped)
         }
     }
 
@@ -256,18 +261,29 @@ extension CoreBluetoothTransport: CBCentralManagerDelegate {
         advertisementData: [String: Any],
         rssi RSSI: NSNumber
     ) {
+        processDiscovery(
+            id: peripheral.identifier,
+            advertisedName: advertisementData[CBAdvertisementDataLocalNameKey] as? String,
+            peripheralName: peripheral.name,
+            rssi: RSSI.intValue
+        )
+    }
+
+    /// didDiscover 的可测主体：CBPeripheral 无法在测试中构造，广告名称与设备名作为参数传入。
+    func processDiscovery(id: UUID, advertisedName: String?, peripheralName: String?, rssi: Int) {
         // 名称可能在广播包也可能在扫描响应中；两处都取不到则放弃（§2）。
-        let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
+        let name = advertisedName ?? peripheralName
+        diagnostics.record(.rawDiscovered(id: id, name: name, rssi: rssi))
         guard CrystalDiscovery.isCrystalDevice(name: name) else { return }
         lock.lock()
-        guard !seenDeviceIDs.contains(peripheral.identifier), let continuation = scanContinuation else {
+        guard !seenDeviceIDs.contains(id), let continuation = scanContinuation else {
             lock.unlock()
             return
         }
-        seenDeviceIDs.insert(peripheral.identifier)
+        seenDeviceIDs.insert(id)
         lock.unlock()
-        diagnostics.record(.discovered(id: peripheral.identifier, name: name ?? "", rssi: RSSI.intValue))
-        continuation.yield(DiscoveredGrinder(id: peripheral.identifier, name: name ?? "", rssi: RSSI.intValue))
+        diagnostics.record(.discovered(id: id, name: name ?? "", rssi: rssi))
+        continuation.yield(DiscoveredGrinder(id: id, name: name ?? "", rssi: rssi))
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {

@@ -17,7 +17,10 @@ final class GrindSessionCoordinatorTests: XCTestCase {
             )
         },
         controlPreferences: GrinderControlPreferenceStore? = nil,
-        diagnostics: DiagnosticLog? = nil
+        diagnostics: DiagnosticLog? = nil,
+        now: @escaping @MainActor () -> Date = Date.init,
+        sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        systemStateSnapshot: (@Sendable () async -> GrinderSystemState?)? = nil
     ) throws -> (GrindSessionCoordinator, FakeTransport, ModelContext) {
         let container = try ModelContainer(
             for: Drink.self, GrindProfile.self, GrindRecord.self,
@@ -27,13 +30,21 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let fake = FakeTransport()
         let coordinator = GrindSessionCoordinator(
             transport: fake, modelContext: context, contextProvider: contextProvider,
-            controlPreferences: controlPreferences, diagnostics: diagnostics
+            controlPreferences: controlPreferences, diagnostics: diagnostics,
+            now: now, sleep: sleep, systemStateSnapshot: systemStateSnapshot
         )
         return (coordinator, fake, context)
     }
 
     private func settle() async throws {
         try await Task.sleep(nanoseconds: 150_000_000)
+    }
+
+    private func sendRequiringAdjustment(
+        _ parameters: GrindParameters, to sut: GrindSessionCoordinator, transport: FakeTransport
+    ) async {
+        await transport.setOneShotReadValues([.servoAngle: 0])
+        await sut.send(parameters)
     }
 
     private func completeParameterAdjustment(_ fake: FakeTransport) async throws {
@@ -57,6 +68,25 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         XCTAssertTrue(categories.contains("GATT_NOTIFICATION"), "设备通知必须进入同一份诊断日志")
     }
 
+    func test_connectDisconnectDuringFinalSnapshot_doesNotReviveConnectedIdle() async throws {
+        let snapshotGate = FinalReadGate()
+        let (sut, fake, _) = try makeSUT(systemStateSnapshot: {
+            await snapshotGate.wait()
+            return .idle
+        })
+        let connectTask = Task { try await sut.connect() }
+        await snapshotGate.waitUntilWaiting()
+        await fake.reset()
+        try await settle()
+
+        await snapshotGate.open()
+        try await connectTask.value
+        try await settle()
+
+        XCTAssertFalse(sut.isConnected)
+        XCTAssertEqual(sut.phase, .failure("grinder.not.connected"))
+    }
+
     func test_enablingAppControlWhileReady_preventsStartWithoutWritingCommand() async throws {
         let suiteName = "GrindSessionCoordinatorTests.Preferences.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -65,7 +95,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT(controlPreferences: preferences)
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         preferences.isAppControlDisabled = true
 
@@ -80,7 +110,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await fake.reset()
         try await settle()
@@ -93,17 +123,228 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         XCTAssertFalse(ops.contains(.write(.bootSign, 3)))
     }
 
+    func test_startWhenDisconnected_connectsOnDemandAndWritesAfterFreshIdleCheck() async throws {
+        let (sut, firstFake, _) = try makeSUT()
+        try await sut.connect()
+        await firstFake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sendRequiringAdjustment(params, to: sut, transport: firstFake)
+        try await completeParameterAdjustment(firstFake)
+        await firstFake.simulateDisconnect()
+        try await settle()
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([.systemState: 0])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await sut.start()
+
+        let operations = await secondFake.snapshotOps()
+        XCTAssertEqual(operations.filter { $0 == .write(.bootSign, 3) }.count, 1)
+        XCTAssertEqual(sut.phase, .starting)
+    }
+
+    func test_startPreflightDisconnect_reconnectsAndContinuesOriginalOperation() async throws {
+        let (sut, firstFake, _) = try makeSUT()
+        try await sut.connect()
+        await firstFake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sendRequiringAdjustment(params, to: sut, transport: firstFake)
+        try await completeParameterAdjustment(firstFake)
+        await firstFake.setOnRead { characteristic in
+            guard characteristic == .systemState else { return }
+            await firstFake.simulateDisconnect()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([.systemState: 0])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await sut.start()
+
+        let secondStarts = await secondFake.snapshotOps().filter { $0 == .write(.bootSign, 3) }
+        XCTAssertEqual(secondStarts.count, 1)
+        let firstStarts = await firstFake.snapshotOps().filter { $0 == .write(.bootSign, 3) }
+        XCTAssertTrue(firstStarts.isEmpty)
+    }
+
+    func test_startWriteUnknown_reconnectsReadOnlyAndConfirmsPendingAppSession() async throws {
+        let (sut, firstFake, _) = try makeSUT()
+        try await sut.connect()
+        await firstFake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sendRequiringAdjustment(params, to: sut, transport: firstFake)
+        try await completeParameterAdjustment(firstFake)
+        await firstFake.setOnWrite { characteristic, value in
+            guard characteristic == .bootSign, value == 3 else { return }
+            await firstFake.simulateDisconnect()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([.systemState: 1])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await sut.start()
+        try await settle()
+
+        guard case .grinding = sut.phase else {
+            return XCTFail("恢复后读到 SYS1 才确认原 pending App 会话：\(sut.phase)")
+        }
+        let secondWrites = await secondFake.snapshotOps().filter { $0 == .write(.bootSign, 3) }
+        XCTAssertTrue(secondWrites.isEmpty)
+    }
+
+    func test_startWriteSucceededThenStreamEnds_directIdleRecoversReadOnlyWithoutSession() async throws {
+        let (sut, firstFake, context) = try makeSUT()
+        try await sut.connect()
+        await firstFake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sendRequiringAdjustment(params, to: sut, transport: firstFake)
+        try await completeParameterAdjustment(firstFake)
+        // 写入成功返回但设备随即消失：启动结果未知，必须只读恢复，绝不重发启动。
+        await firstFake.setOnWrite { characteristic, value in
+            guard characteristic == .bootSign, value == 3 else { return }
+            await firstFake.reset()
+        }
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([.systemState: 0])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await sut.start()
+        try await settle()
+
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+        XCTAssertEqual(sut.startError, "start.unconfirmed")
+        XCTAssertTrue(try context.fetch(FetchDescriptor<GrindRecord>()).isEmpty)
+        let secondWrites = await secondFake.snapshotOps().filter { if case .write = $0 { true } else { false } }
+        XCTAssertTrue(secondWrites.isEmpty)
+    }
+
+    func test_startWriteUnknown_directIdleDoesNotCreateOrClaimSession() async throws {
+        let (sut, firstFake, context) = try makeSUT()
+        try await sut.connect()
+        await firstFake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sendRequiringAdjustment(params, to: sut, transport: firstFake)
+        try await completeParameterAdjustment(firstFake)
+        await firstFake.setOnWrite { characteristic, value in
+            guard characteristic == .bootSign, value == 3 else { return }
+            await firstFake.simulateDisconnect()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([.systemState: 0])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await sut.start()
+        try await settle()
+        await secondFake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await secondFake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+        XCTAssertEqual(sut.startError, "start.unconfirmed")
+        XCTAssertTrue(try context.fetch(FetchDescriptor<GrindRecord>()).isEmpty)
+        let secondWrites = await secondFake.snapshotOps().filter { $0 == .write(.bootSign, 3) }
+        XCTAssertTrue(secondWrites.isEmpty)
+    }
+
     func test_disconnectDuringPreparation_keepsCapturedSnapshotForManualResync() async throws {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
 
         await fake.reset()
         try await settle()
 
         XCTAssertEqual(sut.pushedParameters, params)
+    }
+
+    func test_oldTransportDisconnectAfterReplacement_doesNotDisconnectNewGeneration() async throws {
+        let (sut, firstFake, _) = try makeSUT()
+        try await sut.connect()
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([.systemState: 0])
+        try await sut.connect(transport: secondFake)
+
+        await firstFake.simulateDisconnect()
+        try await settle()
+
+        XCTAssertTrue(sut.isConnected)
+        XCTAssertEqual(sut.systemState, .idle)
+    }
+
+    func test_oldConnectSnapshotAfterReplacement_doesNotOverwriteNewGenerationState() async throws {
+        let snapshotGate = FinalReadGate()
+        let (sut, _, _) = try makeSUT(systemStateSnapshot: {
+            await snapshotGate.wait()
+            return .grinding
+        })
+        let firstConnect = Task { try await sut.connect() }
+        await snapshotGate.waitUntilWaiting()
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([.systemState: 0])
+        try await sut.connect(transport: secondFake)
+
+        await snapshotGate.open()
+        try await firstConnect.value
+        try await settle()
+
+        XCTAssertTrue(sut.isConnected)
+        XCTAssertEqual(sut.systemState, .idle)
+    }
+
+    func test_oldStartCommandReturnAfterReplacement_doesNotFailNewReadyOperation() async throws {
+        let writeGate = FinalReadGate()
+        let (sut, firstFake, _) = try makeSUT()
+        try await sut.connect()
+        await firstFake.setReadValues([.systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sendRequiringAdjustment(params, to: sut, transport: firstFake)
+        try await completeParameterAdjustment(firstFake)
+        await firstFake.setOnWrite { characteristic, value in
+            guard characteristic == .bootSign, value == 3 else { return }
+            await firstFake.simulateDisconnect()
+            await writeGate.wait()
+        }
+        let startTask = Task { await sut.start() }
+        await writeGate.waitUntilWaiting()
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        try await sut.connect(transport: secondFake)
+        await sut.send(params)
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+
+        await writeGate.open()
+        await startTask.value
+        try await settle()
+
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+        XCTAssertNil(sut.startError)
+        let secondOperations = await secondFake.snapshotOps()
+        XCTAssertFalse(secondOperations.contains(.write(.bootSign, 3)))
+    }
+
+    func test_oldParameterCommandReturnAfterReplacement_doesNotPollNewGeneration() async throws {
+        let writeGate = FinalReadGate()
+        let (sut, firstFake, _) = try makeSUT()
+        try await sut.connect()
+        await firstFake.setReadValues([.systemState: 0, .servoAngle: 0, .motorRPM: 1200, .feedRPM: 88])
+        await firstFake.setOnWrite { characteristic, _ in
+            guard characteristic == .targetAngle else { return }
+            await writeGate.wait()
+        }
+        let sendTask = Task { await sut.send(params) }
+        await writeGate.waitUntilWaiting()
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([.systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        try await sut.connect(transport: secondFake)
+        let operationCount = await secondFake.snapshotOps().count
+
+        await writeGate.open()
+        await sendTask.value
+        try await Task.sleep(for: .milliseconds(400))
+
+        let operations = await secondFake.snapshotOps()
+        XCTAssertEqual(operations.count, operationCount)
     }
 
     func test_connectWhenPhysicalSessionAlreadyRunning_exposesPhysicalActivity() async throws {
@@ -175,6 +416,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
         await fake.setWriteDelayNanos(100_000_000)
+        await fake.setOneShotReadValues([.servoAngle: 0])
         sut.beginPreparation(params)
 
         let firstAttempt = Task { await sut.synchronizePreparedParameters() }
@@ -196,35 +438,339 @@ final class GrindSessionCoordinatorTests: XCTestCase {
 
     func test_send_whenNotConnected_failsWithoutTouchingTransport() async throws {
         let (sut, fake, _) = try makeSUT()
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         guard case .failure = sut.phase else { return XCTFail("未连接必须失败") }
         let ops = await fake.snapshotOps()
         XCTAssertTrue(ops.isEmpty)
+    }
+
+    func test_sendPreflightDisconnect_reconnectsAndContinuesOriginalOperation() async throws {
+        let (sut, firstFake, _) = try makeSUT()
+        try await sut.connect()
+        await firstFake.setOnRead { characteristic in
+            guard characteristic == .systemState else { return }
+            await firstFake.simulateDisconnect()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await sut.send(params)
+
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+        let firstWrites = await firstFake.snapshotOps().filter { if case .write = $0 { true } else { false } }
+        XCTAssertTrue(firstWrites.isEmpty)
+        let secondOperations = await secondFake.snapshotOps()
+        XCTAssertTrue(secondOperations.contains(.read(.servoAngle)))
+    }
+
+    func test_send_servoAngleWithinTolerance_becomesReadyWithoutWriting() async throws {
+        let (sut, fake, _) = try makeSUT()
+        try await sut.connect()
+        await fake.setReadValues([.servoAngle: 831, .motorRPM: 1200, .feedRPM: 88])
+
+        await sut.send(params)
+
+        XCTAssertEqual(sut.phase, .readyToStart(params), "舵机 ±1 量化抖动应直接就绪，不再要求重新同步")
+        let writes = await fake.snapshotOps().filter { if case .write = $0 { true } else { false } }
+        XCTAssertTrue(writes.isEmpty, "±1 到位不得写任何参数")
+    }
+
+    func test_sendWriteUnknown_servoAngleWithinTolerance_recoversReadyWithoutReplay() async throws {
+        let (sut, firstFake, _) = try makeSUT()
+        try await sut.connect()
+        await firstFake.setOnWrite { characteristic, _ in
+            guard characteristic == .targetAngle else { return }
+            await firstFake.simulateDisconnect()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([
+            .systemState: 0, .servoAngle: 831, .motorRPM: 1200, .feedRPM: 88
+        ])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await sut.send(params)
+        try await settle()
+
+        XCTAssertEqual(sut.phase, .readyToStart(params), "只读恢复同样按 ±1 判定到位")
+        let secondWrites = await secondFake.snapshotOps().filter { if case .write = $0 { true } else { false } }
+        XCTAssertTrue(secondWrites.isEmpty, "恢复全程不得重放任何写")
+    }
+
+    func test_sendWriteUnknown_reconnectsReadOnlyAndNeverReplaysWrite() async throws {
+        let (sut, firstFake, _) = try makeSUT()
+        try await sut.connect()
+        await firstFake.setOnWrite { characteristic, _ in
+            guard characteristic == .targetAngle else { return }
+            await firstFake.simulateDisconnect()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await sut.send(params)
+        try await settle()
+
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+        let secondWrites = await secondFake.snapshotOps().filter { if case .write = $0 { true } else { false } }
+        XCTAssertTrue(secondWrites.isEmpty)
+        let firstStartWrites = await firstFake.snapshotOps().filter { $0 == .write(.targetAngle, 830) }
+        XCTAssertEqual(firstStartWrites.count, 1)
+    }
+
+    func test_sendWriteUnknown_whenReconnectChecksFailThreeTimes_usesBoundedSchedule() async throws {
+        var sleeps: [Duration] = []
+        let (sut, firstFake, _) = try makeSUT(sleep: { sleeps.append($0) })
+        try await sut.connect()
+        await firstFake.setOnWrite { characteristic, _ in
+            guard characteristic == .targetAngle else { return }
+            await firstFake.simulateDisconnect()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        var connectionAttempts = 0
+        sut.onDemandConnection = {
+            connectionAttempts += 1
+            throw TransportError.disconnected
+        }
+
+        await sut.send(params)
+        try await settle()
+
+        XCTAssertEqual(connectionAttempts, 3)
+        XCTAssertEqual(sleeps, [.seconds(1), .seconds(2)])
+        XCTAssertEqual(sut.phase, .failure("push.unconfirmed"))
+    }
+
+    func test_recheckAfterUnknownWriteConfirmationFailure_isReadOnlyAndDoesNotResync() async throws {
+        let (sut, firstFake, _) = try makeSUT(sleep: { _ in })
+        try await sut.connect()
+        await firstFake.setOnWrite { characteristic, _ in
+            guard characteristic == .targetAngle else { return }
+            await firstFake.simulateDisconnect()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        sut.onDemandConnection = { throw TransportError.disconnected }
+        await sut.send(params)
+        try await settle()
+        XCTAssertEqual(sut.phase, .failure("push.unconfirmed"))
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await sut.recheckParameters()
+
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+        let secondOperations = await secondFake.snapshotOps()
+        XCTAssertFalse(secondOperations.contains { if case .write = $0 { true } else { false } })
+    }
+
+    func test_sendWriteUnknown_connectionAndReadFailuresShareThreeCheckBudget() async throws {
+        var sleeps: [Duration] = []
+        let (sut, firstFake, _) = try makeSUT(sleep: { sleeps.append($0) })
+        try await sut.connect()
+        await firstFake.setOnWrite { characteristic, _ in
+            guard characteristic == .targetAngle else { return }
+            await firstFake.simulateDisconnect()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([.systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await secondFake.setReadFailures([.servoAngle])
+        var connectionAttempts = 0
+        sut.onDemandConnection = {
+            connectionAttempts += 1
+            if connectionAttempts < 3 { throw TransportError.disconnected }
+            try await sut.connect(transport: secondFake)
+        }
+
+        await sut.send(params)
+        try await settle()
+
+        XCTAssertEqual(connectionAttempts, 3)
+        XCTAssertEqual(sleeps, [.seconds(1), .seconds(2)])
+        XCTAssertEqual(sut.phase, .failure("push.unconfirmed"))
     }
 
     func test_send_whileGrinding_doesNotWriteParametersOrLeaveSession() async throws {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await settle()
         let operationsBeforeSend = await fake.snapshotOps()
 
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
 
         guard case .grinding = sut.phase else { return XCTFail("研磨中发送不得退出真实会话") }
         let operationsAfterSend = await fake.snapshotOps()
         XCTAssertEqual(operationsAfterSend, operationsBeforeSend, "研磨中不得再次写入参数")
     }
 
+    func test_send_whenParametersAlreadyInPlace_goesReadyWithoutWaitingForAdjustment() async throws {
+        let (sut, fake, _) = try makeSUT()
+        try await sut.connect()
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+
+        await sut.send(params)
+
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+        XCTAssertFalse(sut.isParameterAdjusting)
+        let operations = await fake.snapshotOps()
+        XCTAssertFalse(operations.contains(.write(.bootSign, 5)))
+        XCTAssertFalse(operations.contains(.write(.bootSign, 3)), "同步参数不得自动启动磨豆机")
+    }
+
+    func test_sendAlreadyInPlace_staleUnknownCache_usesFreshIdleRead() async throws {
+        let (sut, fake, _) = try makeSUT()
+        try await sut.connect()
+        await fake.simulateNotification(characteristic: .systemState, value: 2)
+        try await settle()
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+
+        await sut.send(params)
+
+        XCTAssertEqual(sut.systemState, .idle)
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+    }
+
+    func test_sendAlreadyInPlace_newerGrindingNotification_isNotOverwrittenByEarlierIdleRead() async throws {
+        let (sut, fake, _) = try makeSUT()
+        try await sut.connect()
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        sut.cancelPreparation()
+        try await settle()
+        await fake.setOnRead { characteristic in
+            guard characteristic == .feedRPM else { return }
+            await fake.simulateNotification(characteristic: .systemState, value: 1)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+
+        await sut.send(params)
+
+        XCTAssertEqual(sut.systemState, .grinding)
+        XCTAssertEqual(sut.phase, .failure("grinder.busy"))
+    }
+
+    func test_finalVerification_whenFirstReadbackIsStale_retriesAfter300msWithoutRewriting() async throws {
+        var sleeps: [Duration] = []
+        let (sut, fake, _) = try makeSUT(sleep: { duration in
+            sleeps.append(duration)
+        })
+        try await sut.connect()
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        await fake.setOneShotReadValues([.servoAngle: 0])
+
+        try await completeParameterAdjustment(fake)
+
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+        XCTAssertEqual(sleeps, [.milliseconds(300)])
+        let operations = await fake.snapshotOps()
+        XCTAssertEqual(operations.filter { $0 == .write(.targetAngle, 830) }.count, 1)
+    }
+
+    func test_finalVerification_persistentMismatch_stopsAfterElevenRounds() async throws {
+        var sleeps: [Duration] = []
+        let (sut, fake, _) = try makeSUT(sleep: { duration in
+            sleeps.append(duration)
+        })
+        try await sut.connect()
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 0, .motorRPM: 1200, .feedRPM: 88
+        ])
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        let operationCount = await fake.snapshotOps().count
+
+        try await completeParameterAdjustment(fake)
+
+        XCTAssertEqual(sut.phase, .failure("push.not.in.place"))
+        XCTAssertEqual(sleeps, Array(repeating: .milliseconds(300), count: 10))
+        let verificationOperations = await fake.snapshotOps().dropFirst(operationCount)
+        XCTAssertEqual(verificationOperations.filter { $0 == .read(.servoAngle) }.count, 11)
+    }
+
+    func test_finalVerification_delayedSleeps_stopAtThreeSecondWindowBeforeRoundCap() async throws {
+        var currentTime = Date(timeIntervalSince1970: 1_000)
+        var sleeps: [Duration] = []
+        let (sut, fake, _) = try makeSUT(now: { currentTime }, sleep: { duration in
+            sleeps.append(duration)
+            currentTime = currentTime.addingTimeInterval(1)
+        })
+        try await sut.connect()
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 0, .motorRPM: 1200, .feedRPM: 88
+        ])
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        let operationCount = await fake.snapshotOps().count
+
+        try await completeParameterAdjustment(fake)
+
+        XCTAssertEqual(sut.phase, .failure("push.not.in.place"))
+        XCTAssertEqual(sleeps, Array(repeating: .milliseconds(300), count: 3))
+        let verificationOperations = await fake.snapshotOps().dropFirst(operationCount)
+        XCTAssertEqual(verificationOperations.filter { $0 == .read(.servoAngle) }.count, 4)
+    }
+
+    func test_finalVerification_activeReadBusy_abortsWithoutRetry() async throws {
+        var sleeps: [Duration] = []
+        // 最终校验的主动状态读取直接得到 grinding：中止且不重试。
+        let (sut, fake, _) = try makeSUT(sleep: { duration in
+            sleeps.append(duration)
+        }, systemStateSnapshot: { .grinding })
+        try await sut.connect()
+        await fake.setReadValues([.systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        try await completeParameterAdjustment(fake)
+
+        XCTAssertEqual(sut.phase, .failure("grinder.busy"))
+        XCTAssertEqual(sut.systemState, .grinding)
+        XCTAssertTrue(sleeps.isEmpty)
+    }
+
+    func test_finalVerification_activeReadUnknown_abortsWithoutRetry() async throws {
+        var sleeps: [Duration] = []
+        // 最终校验的主动状态读取直接得到未知值：中止且不重试、不按空闲处理。
+        let (sut, fake, _) = try makeSUT(sleep: { duration in
+            sleeps.append(duration)
+        }, systemStateSnapshot: { .unknown(2) })
+        try await sut.connect()
+        await fake.setReadValues([.systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        try await completeParameterAdjustment(fake)
+
+        XCTAssertEqual(sut.phase, .failure("ready.statePending"))
+        XCTAssertEqual(sut.systemState, .unknown(2))
+        XCTAssertTrue(sleeps.isEmpty)
+    }
+
     func test_connect_thenSend_successMovesToReadyToStart() async throws {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         XCTAssertEqual(sut.phase, .readyToStart(params))
     }
@@ -235,7 +781,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
         await fake.setWriteDelayNanos(200_000_000)
 
-        let sendTask = Task { await sut.send(params) }
+        let sendTask = Task { await sendRequiringAdjustment(params, to: sut, transport: fake) }
         try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertFalse(sut.hasVerifiedParameters)
         await sendTask.value
@@ -249,7 +795,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         XCTAssertTrue(sut.isReadyForStart)
 
@@ -268,7 +814,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
         await fake.setWriteDelayNanos(50_000_000)
 
-        let sendTask = Task { await sut.send(params) }
+        let sendTask = Task { await sendRequiringAdjustment(params, to: sut, transport: fake) }
         try await Task.sleep(nanoseconds: 80_000_000)
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         await sendTask.value
@@ -295,7 +841,10 @@ final class GrindSessionCoordinatorTests: XCTestCase {
             ])
         }
 
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
         let operationsBeforeIdle = await fake.snapshotOps().count
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
@@ -313,7 +862,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
     }
 
     func test_bootSign5Adjustment_idleWithMismatchedParameter_failsInsteadOfReady() async throws {
-        let (sut, fake, _) = try makeSUT()
+        let (sut, fake, _) = try makeSUT(sleep: { _ in })
         try await sut.connect()
         await fake.setReadValues([
             .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
@@ -324,9 +873,9 @@ final class GrindSessionCoordinatorTests: XCTestCase {
                 .systemState: 1, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
             ])
         }
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         await fake.setReadValues([
-            .systemState: 1, .servoAngle: 830, .motorRPM: 0, .feedRPM: 88
+            .systemState: 0, .servoAngle: 830, .motorRPM: 0, .feedRPM: 88
         ])
 
         await fake.simulateNotification(characteristic: .systemState, value: 0)
@@ -348,7 +897,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
                 .systemState: 1, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
             ])
         }
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         await fake.setReadValues([
             .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
         ])
@@ -362,7 +911,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
     }
 
     func test_bootSign5Adjustment_idleBeforeSendReturns_stillRequiresFinalParameterMatch() async throws {
-        let (sut, fake, _) = try makeSUT()
+        let (sut, fake, _) = try makeSUT(sleep: { _ in })
         try await sut.connect()
         await fake.setReadValues([
             .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
@@ -376,7 +925,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
 
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await settle()
 
         XCTAssertEqual(
@@ -397,7 +946,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
                 .systemState: 1, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
             ])
         }
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         await fake.setReadValues([
             .systemState: 2, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
         ])
@@ -410,7 +959,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         XCTAssertFalse(operations.contains(.write(.bootSign, 4)))
     }
 
-    func test_bootSign5Adjustment_activeStateReadFailure_failsInsteadOfWaitingForever() async throws {
+    func test_bootSign5Adjustment_singleTransientStateReadFailure_keepsWaitingAndRecovers() async throws {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([
@@ -422,13 +971,128 @@ final class GrindSessionCoordinatorTests: XCTestCase {
                 .systemState: 1, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
             ])
         }
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        await fake.setOneShotReadFailures([.systemState])
+
+        try await Task.sleep(nanoseconds: 450_000_000)
+        XCTAssertEqual(sut.phase, .sending, "首次瞬时读取失败必须保留调磨等待")
+        XCTAssertTrue(sut.isParameterAdjusting)
+
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+    }
+
+    func test_bootSign5Adjustment_successfulStateReadBetweenFailures_resetsConsecutiveCount() async throws {
+        let (sut, fake, _) = try makeSUT()
+        try await sut.connect()
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        await fake.setOnWrite { characteristic, _ in
+            guard characteristic == .feedRPM else { return }
+            await fake.setReadValues([
+                .systemState: 1, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+            ])
+        }
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        await fake.setOneShotReadFailures([.systemState])
+        try await Task.sleep(nanoseconds: 700_000_000) // 失败一次后，下一次成功读取
+
+        await fake.setOneShotReadFailures([.systemState])
+        try await Task.sleep(nanoseconds: 350_000_000)
+        await fake.setOneShotReadFailures([.systemState])
+        try await Task.sleep(nanoseconds: 350_000_000) // 成功后的连续两次失败，不得累计成三次
+
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+    }
+
+    func test_bootSign5Adjustment_threeConsecutiveStateReadFailures_failInsteadOfWaitingForever() async throws {
+        let (sut, fake, _) = try makeSUT()
+        try await sut.connect()
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        await fake.setOnWrite { characteristic, _ in
+            guard characteristic == .feedRPM else { return }
+            await fake.setReadValues([
+                .systemState: 1, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+            ])
+        }
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         await fake.setReadFailures([.systemState])
 
         try await Task.sleep(nanoseconds: 450_000_000)
+        XCTAssertEqual(sut.phase, .sending, "连续第 1、2 次读取失败仍须保持调磨上下文")
+        XCTAssertTrue(sut.isParameterAdjusting)
 
-        XCTAssertEqual(sut.phase, .failure("push.not.in.place"))
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertEqual(sut.phase, .failure("push.unconfirmed"), "连续第 3 次读取失败属于结果未确认")
         XCTAssertFalse(sut.isReadyForStart)
+    }
+
+    func test_bootSign5Adjustment_lateThirdPollErrorAfterIdle_doesNotOverrideFinalVerification() async throws {
+        let (sut, fake, _) = try makeSUT()
+        let readCounter = PollingReadCounter()
+        let thirdReadGate = FinalReadGate()
+        try await sut.connect()
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        await fake.setOnWrite { characteristic, _ in
+            guard characteristic == .feedRPM else { return }
+            await fake.setReadValues([
+                .systemState: 1, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+            ])
+        }
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        await fake.setOnRead { characteristic in
+            guard characteristic == .systemState else { return }
+            let count = await readCounter.next()
+            if count <= 2 { await fake.setOneShotReadFailures([.systemState]) }
+            if count == 3 {
+                await thirdReadGate.wait()
+                await fake.setOneShotReadFailures([.systemState])
+            }
+        }
+        await thirdReadGate.waitUntilWaiting()
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+
+        await thirdReadGate.open()
+        try await settle()
+
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+    }
+
+    func test_bootSign5Adjustment_undecodableStateRead_failsOnFirstAttempt() async throws {
+        let (sut, fake, _) = try makeSUT()
+        try await sut.connect()
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        await fake.setOnWrite { characteristic, _ in
+            guard characteristic == .feedRPM else { return }
+            await fake.setReadValues([
+                .systemState: 1, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+            ])
+        }
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        await fake.setReadDataOverrides([.systemState: Data([0x00])])
+
+        try await Task.sleep(nanoseconds: 450_000_000)
+
+        XCTAssertEqual(sut.phase, .failure("push.unconfirmed"))
+        XCTAssertFalse(sut.isParameterAdjusting)
     }
 
     func test_bootSign5Adjustment_unknownStateNotification_failsBeforeNextPollingInterval() async throws {
@@ -443,7 +1107,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
                 .systemState: 1, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
             ])
         }
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
 
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         await fake.simulateNotification(characteristic: .systemState, value: 2)
@@ -465,7 +1129,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
                 .systemState: 1, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
             ])
         }
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
 
         try await Task.sleep(nanoseconds: 3_400_000_000)
         XCTAssertEqual(sut.phase, .sending, "调整超过旧 3 秒截止也必须是等待，而不是超时失败")
@@ -485,7 +1149,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         await fake.setReadValues([
             .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
         ])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         await fake.setReadDelayNanos(150_000_000)
 
         await fake.simulateNotification(characteristic: .systemState, value: 1)
@@ -504,13 +1168,34 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         XCTAssertFalse(sut.isReadyForStart)
     }
 
+    func test_finalVerification_newerGrindingNotification_failsInsteadOfStayingSending() async throws {
+        let (sut, fake, _) = try makeSUT()
+        try await sut.connect()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        await fake.setOnRead { characteristic in
+            guard characteristic == .feedRPM else { return }
+            await fake.simulateNotification(characteristic: .systemState, value: 1)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+
+        try await completeParameterAdjustment(fake)
+
+        XCTAssertEqual(sut.systemState, .grinding)
+        XCTAssertEqual(sut.phase, .failure("grinder.busy"))
+    }
+
     func test_cancelDuringFinalParameterReadback_lateSuccessDoesNotReopenPreparation() async throws {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([
             .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
         ])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         await fake.setReadDelayNanos(150_000_000)
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         await fake.simulateNotification(characteristic: .systemState, value: 0)
@@ -526,6 +1211,55 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         XCTAssertFalse(operations.contains(.write(.bootSign, 4)))
     }
 
+    func test_disconnectDuringFinalParameterReadback_lateMatchingResultDoesNotBecomeReady() async throws {
+        let (sut, fake, _) = try makeSUT(sleep: { _ in })
+        let finalReadGate = FinalReadGate()
+        try await sut.connect()
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        await fake.setOnRead { characteristic in
+            if characteristic == .feedRPM { await finalReadGate.wait() }
+        }
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        await finalReadGate.waitUntilWaiting()
+
+        await fake.reset()
+        try await settle()
+        await fake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        await finalReadGate.open()
+        try await settle()
+
+        XCTAssertFalse(sut.isConnected)
+        XCTAssertEqual(sut.phase, .failure("push.unconfirmed"))
+        XCTAssertFalse(sut.isReadyForStart)
+    }
+
+    func test_cancelDuringSendFailureSnapshot_lateFailureDoesNotReopenPreparation() async throws {
+        let snapshotGate = FinalReadGate()
+        await snapshotGate.open()
+        let (sut, fake, _) = try makeSUT(systemStateSnapshot: {
+            await snapshotGate.wait()
+            return GrinderSystemState.unknown(2)
+        })
+        try await sut.connect()
+        await fake.setReadValues([.systemState: 2])
+        await snapshotGate.close()
+        let sendTask = Task { await sendRequiringAdjustment(params, to: sut, transport: fake) }
+        await snapshotGate.waitUntilWaiting()
+
+        sut.cancelPreparation()
+        await snapshotGate.open()
+        await sendTask.value
+
+        XCTAssertEqual(sut.phase, .idle)
+        XCTAssertNil(sut.pushedParameters)
+    }
+
     func test_retryDuringPreviousFinalReadback_lateSuccessDoesNotReadyNewAttempt() async throws {
         let (sut, fake, _) = try makeSUT()
         let finalReadGate = FinalReadGate()
@@ -533,7 +1267,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         await fake.setReadValues([
             .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
         ])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         await fake.setOnRead { characteristic in
             if characteristic == .feedRPM { await finalReadGate.wait() }
         }
@@ -548,6 +1282,8 @@ final class GrindSessionCoordinatorTests: XCTestCase {
             .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
         ])
         await fake.setWriteDelayNanos(300_000_000)
+        await fake.setOneShotReadValues([.servoAngle: 0])
+        await fake.setOnRead(nil)
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
         let retryTask = Task { await sut.retryPreparation() }
@@ -575,7 +1311,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
         await fake.setWriteDelayNanos(200_000_000)
 
-        let sendTask = Task { await sut.send(params) }
+        let sendTask = Task { await sendRequiringAdjustment(params, to: sut, transport: fake) }
         try await Task.sleep(nanoseconds: 250_000_000)
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await Task.sleep(nanoseconds: 20_000_000)
@@ -587,13 +1323,34 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         XCTAssertTrue(isAdjustingDuringReadback, "本次 BOOT=5 调整在回读完成前也必须显示调整中，不能显示磨豆机忙碌")
     }
 
+    func test_parameterAdjustmentDisconnect_reconnectsReadOnlyAndCompletesFinalVerification() async throws {
+        let (sut, firstFake, _) = try makeSUT()
+        try await sut.connect()
+        await firstFake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        await sendRequiringAdjustment(params, to: sut, transport: firstFake)
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([
+            .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
+        ])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await firstFake.simulateDisconnect()
+        try await Task.sleep(for: .milliseconds(700))
+
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+        let secondOperations = await secondFake.snapshotOps()
+        XCTAssertFalse(secondOperations.contains { if case .write = $0 { true } else { false } })
+    }
+
     func test_bootSign5Adjustment_idleDoesNotCreatePhysicalRecord() async throws {
         let (sut, fake, context) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
         await fake.setWriteDelayNanos(50_000_000)
 
-        let sendTask = Task { await sut.send(params) }
+        let sendTask = Task { await sendRequiringAdjustment(params, to: sut, transport: fake) }
         try await Task.sleep(nanoseconds: 20_000_000)
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         await sendTask.value
@@ -610,7 +1367,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
         await fake.setWriteFailures([.bootSign])
 
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         await fake.setWriteFailures([])
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await settle()
@@ -626,7 +1383,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
         await fake.setWriteDelayNanos(50_000_000)
 
-        let sendTask = Task { await sut.send(params) }
+        let sendTask = Task { await sendRequiringAdjustment(params, to: sut, transport: fake) }
         try await Task.sleep(nanoseconds: 20_000_000)
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         await sendTask.value
@@ -646,8 +1403,9 @@ final class GrindSessionCoordinatorTests: XCTestCase {
             .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
         ])
         await fake.setWriteFailures([.motorRPM])
-        await sut.send(params)
-        XCTAssertEqual(sut.phase, .failure("push.not.in.place"))
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        try await settle()
+        XCTAssertEqual(sut.phase, .readyToStart(params))
 
         await fake.setWriteFailures([])
         await fake.simulateNotification(characteristic: .systemState, value: 1)
@@ -665,7 +1423,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         await fake.setReadValues([
             .systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
         ])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await settle()
 
@@ -687,7 +1445,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
             .systemState: 1, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88
         ])
 
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
 
         XCTAssertEqual(sut.phase, .failure("grinder.busy"))
         XCTAssertEqual(sut.systemState, .grinding)
@@ -708,7 +1466,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
 
         try await completeParameterAdjustment(fake)
         await fake.simulateNotification(characteristic: .systemState, value: 1)
@@ -724,7 +1482,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, context) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await settle()
@@ -742,7 +1500,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await fake.setReadValues([.systemState: 1])
         await fake.simulateNotification(characteristic: .systemState, value: 1)
@@ -757,11 +1515,32 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         XCTAssertFalse(operations.contains(.write(.bootSign, 3)))
     }
 
+    func test_startPrecheckBusy_whenPhysicalNotificationArrives_doesNotClaimPhysicalSession() async throws {
+        let (sut, fake, context) = try makeSUT()
+        try await sut.connect()
+        await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        try await completeParameterAdjustment(fake)
+        await fake.setReadValues([.systemState: 1])
+        await fake.setOnRead { characteristic in
+            guard characteristic == .systemState else { return }
+            await fake.simulateNotification(characteristic: .systemState, value: 1)
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        await sut.start()
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+
+        XCTAssertEqual(sut.startError, "grinder.busy")
+        XCTAssertTrue(try context.fetch(FetchDescriptor<GrindRecord>()).isEmpty)
+    }
+
     func test_physicalSessionEndingAfterBusyAttempt_allowsManualAppStart() async throws {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await fake.setReadValues([.systemState: 1])
         await fake.simulateNotification(characteristic: .systemState, value: 1)
@@ -793,7 +1572,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
         await fake.setWriteDelayNanos(500_000_000)
 
-        let sendTask = Task { await sut.send(params) }
+        let sendTask = Task { await sendRequiringAdjustment(params, to: sut, transport: fake) }
         try await Task.sleep(nanoseconds: 50_000_000)
 
         XCTAssertEqual(sut.phase, .sending)
@@ -807,10 +1586,11 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
         await fake.setReadFailures([.feedRPM])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         await fake.setReadFailures([])
         let operationCount = await fake.snapshotOps().count
 
+        await fake.setOneShotReadValues([.servoAngle: 0])
         await sut.retryPreparation()
         try await completeParameterAdjustment(fake)
 
@@ -831,7 +1611,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
         await fake.setWriteDelayNanos(200_000_000)
-        let sendTask = Task { await sut.send(params) }
+        let sendTask = Task { await sendRequiringAdjustment(params, to: sut, transport: fake) }
         try await Task.sleep(nanoseconds: 50_000_000)
 
         sut.cancelPreparation()
@@ -854,7 +1634,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadFailures([.feedRPM])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         let operationsBeforeCancel = await fake.snapshotOps()
 
         sut.cancelPreparation()
@@ -869,7 +1649,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         let operationsBeforeCancel = await fake.snapshotOps()
 
@@ -882,10 +1662,10 @@ final class GrindSessionCoordinatorTests: XCTestCase {
     }
 
     func test_send_notInPlace_showsFailure_andStartBlocked() async throws {
-        let (sut, fake, _) = try makeSUT()
+        let (sut, fake, _) = try makeSUT(sleep: { _ in })
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 0, .motorRPM: 1200, .feedRPM: 88]) // 最终回读研磨度未到位
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         guard case .failure = sut.phase else { return XCTFail("空闲后最终回读未到位不得进入 ready") }
         await sut.start()
@@ -897,7 +1677,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
@@ -914,7 +1694,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await fake.setReadValues([.systemState: 2])
 
@@ -930,7 +1710,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await fake.setReadValues([.systemState: 2])
 
@@ -943,7 +1723,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await fake.setReadValues([.systemState: 2])
         await sut.start()
@@ -962,7 +1742,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, context) = try makeSUT(contextProvider: { config })
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         config.configName = "发送后切换"
         config.drinkName = "手冲"
@@ -984,7 +1764,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
 
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
 
         let exported = await diagnostics.export()
         XCTAssertTrue(exported.contains("parametersSent"))
@@ -1002,15 +1782,136 @@ final class GrindSessionCoordinatorTests: XCTestCase {
 
     func test_sendFailure_exportsErrorDiagnostic() async throws {
         let diagnostics = DiagnosticLog()
-        let (sut, fake, _) = try makeSUT(diagnostics: diagnostics)
+        let (sut, fake, _) = try makeSUT(diagnostics: diagnostics, sleep: { _ in })
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 0, .motorRPM: 1200, .feedRPM: 88])
 
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
 
         let exported = await diagnostics.export()
         XCTAssertTrue(exported.contains("parametersFailed"))
+    }
+
+    func test_finalVerification_mismatch_logsExpectedActualAndAttemptCountOnce() async throws {
+        let diagnostics = DiagnosticLog()
+        let (sut, fake, _) = try makeSUT(diagnostics: diagnostics, sleep: { _ in })
+        try await sut.connect()
+        await fake.setReadValues([.systemState: 0, .servoAngle: 0, .motorRPM: 1200, .feedRPM: 88])
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+
+        try await completeParameterAdjustment(fake)
+
+        let exported = await diagnostics.export()
+        let failures = exported.components(separatedBy: "\n").filter {
+            $0.contains("parametersFailed kind=mismatch")
+        }
+        XCTAssertEqual(failures.count, 1)
+        XCTAssertTrue(failures.first?.contains("characteristic=servoAngle") == true)
+        XCTAssertTrue(failures.first?.contains("expected=830") == true)
+        XCTAssertTrue(failures.first?.contains("actual=0") == true)
+        XCTAssertTrue(failures.first?.contains("attempts=11") == true)
+    }
+
+    func test_finalVerification_transportFailure_retriesThreeTimesAndLogsTransportKind() async throws {
+        let diagnostics = DiagnosticLog()
+        var sleeps: [Duration] = []
+        let (sut, fake, _) = try makeSUT(diagnostics: diagnostics, sleep: { duration in
+            sleeps.append(duration)
+        })
+        try await sut.connect()
+        await fake.setReadValues([.systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        await fake.setReadFailures([.servoAngle])
+
+        try await completeParameterAdjustment(fake)
+
+        XCTAssertEqual(sut.phase, .failure("push.unconfirmed"))
+        XCTAssertEqual(sleeps, [.milliseconds(300), .milliseconds(300)])
+        let exported = await diagnostics.export()
+        let failures = exported.components(separatedBy: "\n").filter {
+            $0.contains("parametersFailed kind=transport")
+        }
+        XCTAssertEqual(failures.count, 1)
+        XCTAssertTrue(failures.first?.contains("characteristic=servoAngle") == true)
+        XCTAssertTrue(failures.first?.contains("attempts=3") == true)
+    }
+
+    func test_finalVerificationDisconnect_reconnectsImmediatelyAndContinuesReadOnly() async throws {
+        var sleeps: [Duration] = []
+        let (sut, firstFake, _) = try makeSUT(sleep: { sleeps.append($0) })
+        try await sut.connect()
+        await firstFake.setReadValues([.systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sendRequiringAdjustment(params, to: sut, transport: firstFake)
+        await firstFake.setOnRead { characteristic in
+            guard characteristic == .servoAngle else { return }
+            await firstFake.simulateDisconnect()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([.systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        try await completeParameterAdjustment(firstFake)
+        try await settle()
+
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+        // 断连重连的首次检查立即执行、不计睡眠。
+        XCTAssertTrue(sleeps.isEmpty)
+        let secondWrites = await secondFake.snapshotOps().filter { if case .write = $0 { true } else { false } }
+        XCTAssertTrue(secondWrites.isEmpty)
+    }
+
+    func test_finalVerification_validMismatchResult_resetsEarlierTransportFailures() async throws {
+        var sleeps: [Duration] = []
+        let (sut, fake, _) = try makeSUT(sleep: { sleeps.append($0) })
+        try await sut.connect()
+        await fake.setReadValues([.systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        let readCounter = PollingReadCounter()
+        await fake.setOnRead { characteristic in
+            guard characteristic == .servoAngle else { return }
+            switch await readCounter.next() {
+            case 1, 3, 5:
+                await fake.setOneShotReadFailures([.servoAngle])
+            case 2, 4:
+                await fake.setOneShotReadValues([.servoAngle: 0])
+            default:
+                await fake.setOneShotReadValues([.servoAngle: 830])
+            }
+        }
+
+        try await completeParameterAdjustment(fake)
+
+        XCTAssertEqual(sut.phase, .readyToStart(params))
+        XCTAssertEqual(sleeps, Array(repeating: .milliseconds(300), count: 5))
+        let readCount = await readCounter.current
+        XCTAssertEqual(readCount, 6)
+    }
+
+    func test_finalVerification_decodeFailure_retriesThreeTimesAndLogsDecodeKind() async throws {
+        let diagnostics = DiagnosticLog()
+        var sleeps: [Duration] = []
+        let (sut, fake, _) = try makeSUT(diagnostics: diagnostics, sleep: { duration in
+            sleeps.append(duration)
+        })
+        try await sut.connect()
+        await fake.setReadValues([.systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        await fake.setReadDataOverrides([.servoAngle: Data([0x00])])
+
+        try await completeParameterAdjustment(fake)
+
+        XCTAssertEqual(sut.phase, .failure("push.unconfirmed"))
+        // decode 进入统一三次检查，两次 300ms 重试。
+        XCTAssertEqual(sleeps, [.milliseconds(300), .milliseconds(300)])
+        let exported = await diagnostics.export()
+        let failures = exported.components(separatedBy: "\n").filter {
+            $0.contains("parametersFailed kind=decode")
+        }
+        XCTAssertEqual(failures.count, 1)
+        XCTAssertTrue(failures.first?.contains("characteristic=servoAngle") == true)
+        XCTAssertTrue(failures.first?.contains("attempts=3") == true)
     }
 
     func test_startSuccess_exportsCommandDiagnostic() async throws {
@@ -1018,7 +1919,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT(diagnostics: diagnostics)
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
 
         await sut.start()
@@ -1032,7 +1933,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT(diagnostics: diagnostics)
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await fake.setReadValues([.systemState: 2])
 
@@ -1042,7 +1943,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         XCTAssertTrue(exported.contains("startFailed"))
     }
 
-    func test_stopSuccess_exportsCommandDiagnostic() async throws {
+    func test_stopWhenAlreadyIdle_doesNotExportStopCommandDiagnostic() async throws {
         let diagnostics = DiagnosticLog()
         let (sut, _, _) = try makeSUT(diagnostics: diagnostics)
         try await sut.connect()
@@ -1050,7 +1951,64 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         try await sut.stop()
 
         let exported = await diagnostics.export()
-        XCTAssertTrue(exported.contains("stopCommand"))
+        XCTAssertFalse(exported.contains("stopCommand"))
+    }
+
+    func test_disconnectRecoveryAfterThreeFailedChecks_keepsSessionAndExposesConfirmationError() async throws {
+        var sleeps: [Duration] = []
+        let (sut, firstFake, context) = try makeSUT(sleep: { sleeps.append($0) })
+        try await beginAppGrinding(sut, fake: firstFake)
+        var connectionAttempts = 0
+        sut.onDemandConnection = {
+            connectionAttempts += 1
+            throw TransportError.disconnected
+        }
+
+        await firstFake.simulateDisconnect()
+        try await settle()
+
+        XCTAssertEqual(connectionAttempts, 3)
+        // 恢复检查为立即/1s/2s，失败前两次各睡一次。
+        XCTAssertEqual(sleeps, [.seconds(1), .seconds(2)])
+        XCTAssertEqual(sut.sessionResultError, "session.unconfirmed")
+        guard case .grinding = sut.phase else {
+            return XCTFail("确认失败不得退出原会话全屏")
+        }
+        XCTAssertTrue(try context.fetch(FetchDescriptor<GrindRecord>()).isEmpty)
+    }
+
+    func test_recheckAfterFailedSessionRecovery_readOnlyCompletesSessionAndClearsError() async throws {
+        let (sut, firstFake, context) = try makeSUT(sleep: { _ in })
+        try await beginAppGrinding(sut, fake: firstFake)
+        sut.onDemandConnection = { throw TransportError.disconnected }
+        await firstFake.simulateDisconnect()
+        try await settle()
+        XCTAssertEqual(sut.sessionResultError, "session.unconfirmed")
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([.systemState: 0])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await sut.recheckSessionResult()
+
+        XCTAssertNil(sut.sessionResultError)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<GrindRecord>()), 1)
+        let secondOperations = await secondFake.snapshotOps()
+        XCTAssertFalse(secondOperations.contains { if case .write = $0 { true } else { false } })
+    }
+
+    func test_disconnectDuringAppSession_exportsRecoveryDiagnostic() async throws {
+        let diagnostics = DiagnosticLog()
+        let (sut, firstFake, _) = try makeSUT(diagnostics: diagnostics)
+        try await beginAppGrinding(sut, fake: firstFake)
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([.systemState: 0])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await firstFake.simulateDisconnect()
+        try await settle()
+
+        let exported = await diagnostics.export()
+        XCTAssertTrue(exported.contains("sessionRecovered state=idle"))
     }
 
     func test_disconnect_exportsConnectionDiagnostic() async throws {
@@ -1097,7 +2055,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, context) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
@@ -1119,7 +2077,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, context) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
@@ -1141,7 +2099,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
 
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await settle()
 
         XCTAssertEqual(sut.phase, .sending)
@@ -1164,7 +2122,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
 
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
 
@@ -1176,7 +2134,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await fake.setOnWrite { characteristic, value in
             if characteristic == .bootSign && value == 3 {
@@ -1196,7 +2154,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, _) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await fake.setWriteDelayNanos(100_000_000)
         await fake.setWriteFailures([.bootSign])
@@ -1212,11 +2170,50 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         }
     }
 
+    func test_disconnectDuringAppSession_reconnectsReadOnlyAndCompletesOriginalRecord() async throws {
+        let (sut, firstFake, context) = try makeSUT()
+        try await beginAppGrinding(sut, fake: firstFake)
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([.systemState: 0])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await firstFake.simulateDisconnect()
+        try await settle()
+
+        let record = try XCTUnwrap(context.fetch(FetchDescriptor<GrindRecord>()).first)
+        XCTAssertEqual(record.origin, .appSession)
+        let secondWrites = await secondFake.snapshotOps().filter {
+            if case .write = $0 { return true }
+            return false
+        }
+        XCTAssertTrue(secondWrites.isEmpty)
+    }
+
+    func test_disconnectRecovery_recordKeepsOriginalStartAndUsesRecoveredIdleAsEnd() async throws {
+        var currentTime = Date(timeIntervalSince1970: 1_800_000_000)
+        let (sut, firstFake, context) = try makeSUT(now: { currentTime })
+        try await beginAppGrinding(sut, fake: firstFake)
+        guard case .grinding(let originalStart) = sut.phase else {
+            return XCTFail("测试前置条件：必须已确认 App 会话")
+        }
+        currentTime = originalStart.addingTimeInterval(120)
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([.systemState: 0])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        await firstFake.simulateDisconnect()
+        try await settle()
+
+        let record = try XCTUnwrap(context.fetch(FetchDescriptor<GrindRecord>()).first)
+        XCTAssertEqual(record.startedAt, originalStart)
+        XCTAssertEqual(record.endedAt, currentTime)
+    }
+
     func test_sessionCompletion_exposesCreatedRecordForQuickCapture() async throws {
         let (sut, fake, context) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
@@ -1233,16 +2230,78 @@ final class GrindSessionCoordinatorTests: XCTestCase {
         let (sut, fake, context) = try makeSUT()
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
         try await settle()
+        await fake.setReadValues([.systemState: 1])
         try await sut.stop()
         await fake.simulateNotification(characteristic: .systemState, value: 0)
         try await settle()
         let records = try context.fetch(FetchDescriptor<GrindRecord>())
         XCTAssertEqual(records.first?.manuallyStopped, true, "手动停止也建档，带标记")
+    }
+
+    func test_stopWriteUnknown_recoveryIdleCompletesManualSessionWithoutReplay() async throws {
+        let (sut, firstFake, context) = try makeSUT()
+        try await beginAppGrinding(sut, fake: firstFake)
+        await firstFake.setReadValues([.systemState: 1])
+        await firstFake.setOnWrite { characteristic, value in
+            guard characteristic == .bootSign, value == 4 else { return }
+            await firstFake.simulateDisconnect()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([.systemState: 0])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        try await sut.stop()
+        try await settle()
+
+        let record = try XCTUnwrap(context.fetch(FetchDescriptor<GrindRecord>()).first)
+        XCTAssertTrue(record.manuallyStopped)
+        let secondStops = await secondFake.snapshotOps().filter { $0 == .write(.bootSign, 4) }
+        XCTAssertTrue(secondStops.isEmpty)
+    }
+
+    func test_stopWhenAlreadyIdle_doesNotMarkLaterAppSessionAsManuallyStopped() async throws {
+        let (sut, fake, context) = try makeSUT()
+        try await sut.connect()
+        await fake.setReadValues([.systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
+        try await completeParameterAdjustment(fake)
+
+        try await sut.stop()
+        await sut.start()
+        await fake.simulateNotification(characteristic: .systemState, value: 1)
+        try await settle()
+        await fake.simulateNotification(characteristic: .systemState, value: 0)
+        try await settle()
+
+        let record = try XCTUnwrap(context.fetch(FetchDescriptor<GrindRecord>()).first)
+        XCTAssertFalse(record.manuallyStopped)
+        let operations = await fake.snapshotOps()
+        XCTAssertFalse(operations.contains(.write(.bootSign, 4)))
+    }
+
+    func test_stopWhenDisconnected_connectsOnDemandAndDoesNotWriteWhenAlreadyIdle() async throws {
+        let (sut, firstFake, _) = try makeSUT()
+        try await sut.connect()
+        await firstFake.setReadValues([.systemState: 0, .servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
+        await sendRequiringAdjustment(params, to: sut, transport: firstFake)
+        try await completeParameterAdjustment(firstFake)
+        await firstFake.simulateDisconnect()
+        try await settle()
+        let secondFake = FakeTransport()
+        await secondFake.setReadValues([.systemState: 0])
+        sut.onDemandConnection = { try await sut.connect(transport: secondFake) }
+
+        try await sut.stop()
+
+        let operations = await secondFake.snapshotOps()
+        XCTAssertTrue(operations.contains(.read(.systemState)))
+        XCTAssertFalse(operations.contains(.write(.bootSign, 4)))
     }
 
     func test_stop_duringPhysicalSession_doesNotWriteStopCommand() async throws {
@@ -1379,7 +2438,7 @@ final class GrindSessionCoordinatorTests: XCTestCase {
     ) async throws {
         try await sut.connect()
         await fake.setReadValues([.servoAngle: 830, .motorRPM: 1200, .feedRPM: 88])
-        await sut.send(params)
+        await sendRequiringAdjustment(params, to: sut, transport: fake)
         try await completeParameterAdjustment(fake)
         await sut.start()
         await fake.simulateNotification(characteristic: .systemState, value: 1)
@@ -1396,11 +2455,23 @@ final class GrindSessionCoordinatorTests: XCTestCase {
     }
 }
 
+private actor PollingReadCounter {
+    private var count = 0
+    var current: Int { count }
+
+    func next() -> Int {
+        count += 1
+        return count
+    }
+}
+
 private actor FinalReadGate {
     private var isOpen = false
+    private var isWaiting = false
     private var continuation: CheckedContinuation<Void, Never>?
 
     func wait() async {
+        isWaiting = true
         if isOpen { return }
         await withCheckedContinuation { continuation in
             if isOpen {
@@ -1411,9 +2482,19 @@ private actor FinalReadGate {
         }
     }
 
+    func waitUntilWaiting() async {
+        while !isWaiting { await Task.yield() }
+    }
+
     func open() {
         isOpen = true
+        isWaiting = false
         continuation?.resume()
         continuation = nil
+    }
+
+    func close() {
+        isOpen = false
+        isWaiting = false
     }
 }

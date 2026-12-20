@@ -6,6 +6,7 @@ final class NewProfileFlowStateTests: XCTestCase {
     func test_draft_trimsNameAndCapturesCurrentSelections() {
         let bean = Bean(name: "瑰夏", roaster: "", color: "#5b8def")
         let grinder = Grinder(id: UUID(), name: "吧台磨")
+        grinder.isDefault = true
         let state = NewProfileFlowState(beans: [bean], grinders: [grinder])
         state.name = "  早间配方  "
         state.toggleBean(bean)
@@ -39,10 +40,21 @@ final class NewProfileFlowStateTests: XCTestCase {
 
     func test_singleGrinder_selectedByDefault() {
         let grinder = Grinder(id: UUID(), name: "吧台磨")
+        grinder.isDefault = true
 
         let state = NewProfileFlowState(beans: [], grinders: [grinder])
 
         XCTAssertEqual(state.selectedGrinderID, grinder.id)
+    }
+
+    func test_multipleGrinders_selectPersistedDefaultRegardlessOfOrder() {
+        let first = Grinder(id: UUID(), name: "模拟器")
+        let second = Grinder(id: UUID(), name: "真实磨豆机")
+        second.isDefault = true
+
+        let state = NewProfileFlowState(beans: [], grinders: [first, second])
+
+        XCTAssertEqual(state.selectedGrinderID, second.id)
     }
 
     func test_finishedBeans_hiddenUntilRequested_butSelectedBeansRemainVisible() {
@@ -88,12 +100,13 @@ final class NewProfileFlowStateTests: XCTestCase {
         XCTAssertEqual(state.currentStep, .beans)
     }
 
-    func test_steps_includeGrinderSelection_whenMultipleGrindersExist() {
+    func test_steps_skipGrinderSelection_whenMultipleGrindersExist() {
         let first = Grinder(id: UUID(), name: "吧台磨")
+        first.isDefault = true
         let second = Grinder(id: UUID(), name: "手冲磨")
         let state = NewProfileFlowState(beans: [], grinders: [first, second])
 
-        XCTAssertEqual(state.steps, [.name, .grinder, .parameters])
+        XCTAssertEqual(state.steps, [.name, .parameters])
     }
 
     func test_steps_includeBeanSelection_whenBeansExist() {

@@ -30,6 +30,37 @@ public enum SessionEvent: Equatable, Sendable {
     case parameterAdjustmentCompleted(at: Date)
 }
 
+/// 可迁移到新连接代次的会话分类状态。
+public struct SessionTrackerSnapshot: Equatable, Sendable {
+    struct ActiveSession: Equatable, Sendable {
+        let origin: SessionOrigin
+        let startedAt: Date
+    }
+
+    let activeSession: ActiveSession?
+    public let pendingAppStart: Bool
+    let parameterAdjustmentInProgress: Bool
+    let parameterAdjustmentStarted: Bool
+    let suppressRunningUntilIdle: Bool
+    let manualStopRequested: Bool
+
+    init(
+        activeSession: ActiveSession?,
+        pendingAppStart: Bool = false,
+        parameterAdjustmentInProgress: Bool = false,
+        parameterAdjustmentStarted: Bool = false,
+        suppressRunningUntilIdle: Bool = false,
+        manualStopRequested: Bool = false
+    ) {
+        self.activeSession = activeSession
+        self.pendingAppStart = pendingAppStart
+        self.parameterAdjustmentInProgress = parameterAdjustmentInProgress
+        self.parameterAdjustmentStarted = parameterAdjustmentStarted
+        self.suppressRunningUntilIdle = suppressRunningUntilIdle
+        self.manualStopRequested = manualStopRequested
+    }
+}
+
 /// 会话追踪器：消费 SYS_STATE 通知，区分刀盘调整、App 发起与物理按钮发起的磨豆。
 ///
 /// 保守原则（§6.1、§6.3、§10.5）：
@@ -48,6 +79,7 @@ public actor SessionTracker {
     private var pendingAppStart = false
     private var parameterAdjustmentInProgress = false
     private var parameterAdjustmentStarted = false
+    private var suppressRunningUntilIdle = false
     private var manualStopRequested = false
     private var listeningTask: Task<Void, Never>?
 
@@ -81,8 +113,35 @@ public actor SessionTracker {
     public var events: AsyncStream<SessionEvent> { broadcaster.stream }
     public var stateEvents: AsyncStream<GrinderSystemState> { stateBroadcaster.stream }
 
+    public func ingestActivelyReadState(_ state: GrinderSystemState, at date: Date) {
+        ingest(state, at: date)
+    }
+
+    public func captureSnapshot() -> SessionTrackerSnapshot {
+        SessionTrackerSnapshot(
+            activeSession: activeSession.map {
+                SessionTrackerSnapshot.ActiveSession(origin: $0.origin, startedAt: $0.startedAt)
+            },
+            pendingAppStart: pendingAppStart,
+            parameterAdjustmentInProgress: parameterAdjustmentInProgress,
+            parameterAdjustmentStarted: parameterAdjustmentStarted,
+            suppressRunningUntilIdle: suppressRunningUntilIdle,
+            manualStopRequested: manualStopRequested
+        )
+    }
+
+    public func restoreSnapshot(_ snapshot: SessionTrackerSnapshot) {
+        activeSession = snapshot.activeSession.map { ($0.origin, $0.startedAt) }
+        pendingAppStart = snapshot.pendingAppStart
+        parameterAdjustmentInProgress = snapshot.parameterAdjustmentInProgress
+        parameterAdjustmentStarted = snapshot.parameterAdjustmentStarted
+        suppressRunningUntilIdle = snapshot.suppressRunningUntilIdle
+        manualStopRequested = snapshot.manualStopRequested
+    }
+
     /// App 发送启动命令前登记意图；通知可能先于写响应到达。
     public func markAppInitiatedStart() {
+        suppressRunningUntilIdle = false
         pendingAppStart = true
     }
 
@@ -96,6 +155,7 @@ public actor SessionTracker {
     @discardableResult
     public func completeParameterAdjustmentFromActiveRead() -> Bool {
         guard parameterAdjustmentInProgress else { return false }
+        suppressRunningUntilIdle = false
         parameterAdjustmentInProgress = false
         parameterAdjustmentStarted = false
         broadcaster.yield(.parameterAdjustmentCompleted(at: now()))
@@ -106,6 +166,7 @@ public actor SessionTracker {
     @discardableResult
     public func cancelParameterAdjustment() -> Bool {
         guard parameterAdjustmentInProgress else { return false }
+        suppressRunningUntilIdle = parameterAdjustmentStarted
         parameterAdjustmentInProgress = false
         parameterAdjustmentStarted = false
         return true
@@ -133,26 +194,33 @@ public actor SessionTracker {
             )
             return
         }
+        ingest(state, at: now())
+    }
+
+    private func ingest(_ state: GrinderSystemState, at date: Date) {
         stateBroadcaster.yield(state)
         switch state {
         case .grinding:
             if parameterAdjustmentInProgress {
                 if !parameterAdjustmentStarted {
                     parameterAdjustmentStarted = true
-                    broadcaster.yield(.parameterAdjustmentStarted(at: now()))
+                    broadcaster.yield(.parameterAdjustmentStarted(at: date))
                 }
                 return
             }
+            if suppressRunningUntilIdle { return }
             guard activeSession == nil else { return } // 重复快照容忍
             let origin: SessionOrigin = pendingAppStart ? .appInitiated : .physicalButton
             pendingAppStart = false
-            activeSession = (origin, now())
-            broadcaster.yield(.sessionStarted(origin: origin, at: now()))
+            activeSession = (origin, date)
+            broadcaster.yield(.sessionStarted(origin: origin, at: date))
         case .idle:
+            suppressRunningUntilIdle = false
+            pendingAppStart = false
             if parameterAdjustmentInProgress {
                 parameterAdjustmentInProgress = false
                 parameterAdjustmentStarted = false
-                broadcaster.yield(.parameterAdjustmentCompleted(at: now()))
+                broadcaster.yield(.parameterAdjustmentCompleted(at: date))
                 return
             }
             guard let session = activeSession else { return }
@@ -160,7 +228,7 @@ public actor SessionTracker {
                 origin: session.origin,
                 manuallyStopped: manualStopRequested,
                 startedAt: session.startedAt,
-                endedAt: now()
+                endedAt: date
             )
             activeSession = nil
             pendingAppStart = false

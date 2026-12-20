@@ -88,7 +88,7 @@ final class NewProfileFlowState {
     init(beans: [Bean], grinders: [Grinder]) {
         self.beans = beans
         self.grinders = grinders
-        selectedGrinderID = grinders.first?.id
+        selectedGrinderID = grinders.first(where: { $0.isDefault })?.id
     }
 
     private var stepIndex = 0
@@ -109,7 +109,6 @@ final class NewProfileFlowState {
     var steps: [Step] {
         var result: [Step] = [.name]
         if !beans.isEmpty { result.append(.beans) }
-        if grinders.count > 1 { result.append(.grinder) }
         result.append(.parameters)
         return result
     }

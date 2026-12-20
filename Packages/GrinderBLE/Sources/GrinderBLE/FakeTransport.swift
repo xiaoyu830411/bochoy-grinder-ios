@@ -24,12 +24,16 @@ public actor FakeTransport: GATTTransport {
     public private(set) var ops: [Op] = []
     private var writeFailures: Set<CrystalGATT.Characteristic> = []
     private var readFailures: Set<CrystalGATT.Characteristic> = []
+    private var oneShotReadFailures: Set<CrystalGATT.Characteristic> = []
     private var subscribeFailures: Set<CrystalGATT.Characteristic> = []
     private var readValues: [CrystalGATT.Characteristic: UInt16] = [:]
+    private var oneShotReadValues: [CrystalGATT.Characteristic: UInt16] = [:]
+    private var readDataOverrides: [CrystalGATT.Characteristic: Data] = [:]
     private var writeDelayNanos: UInt64 = 0
     private var readDelayNanos: UInt64 = 0
     private var onWriteHandler: (@Sendable (CrystalGATT.Characteristic, UInt16) async -> Void)?
     private var onReadHandler: (@Sendable (CrystalGATT.Characteristic) async -> Void)?
+    private var isDisconnected = false
 
     public init() {}
 
@@ -50,8 +54,11 @@ public actor FakeTransport: GATTTransport {
 
     public func setWriteFailures(_ value: Set<CrystalGATT.Characteristic>) { writeFailures = value }
     public func setReadFailures(_ value: Set<CrystalGATT.Characteristic>) { readFailures = value }
+    public func setOneShotReadFailures(_ value: Set<CrystalGATT.Characteristic>) { oneShotReadFailures = value }
     public func setSubscribeFailures(_ value: Set<CrystalGATT.Characteristic>) { subscribeFailures = value }
     public func setReadValues(_ value: [CrystalGATT.Characteristic: UInt16]) { readValues = value }
+    public func setOneShotReadValues(_ value: [CrystalGATT.Characteristic: UInt16]) { oneShotReadValues = value }
+    public func setReadDataOverrides(_ value: [CrystalGATT.Characteristic: Data]) { readDataOverrides = value }
     public func setWriteDelayNanos(_ value: UInt64) { writeDelayNanos = value }
     public func setReadDelayNanos(_ value: UInt64) { readDelayNanos = value }
 
@@ -65,40 +72,62 @@ public actor FakeTransport: GATTTransport {
         onReadHandler = handler
     }
 
+    public func simulateDisconnect() {
+        isDisconnected = true
+        broadcaster.finish()
+    }
+
     public func reset() {
         ops = []
         writeFailures = []
         readFailures = []
+        oneShotReadFailures = []
         subscribeFailures = []
         readValues = [:]
+        oneShotReadValues = [:]
+        readDataOverrides = [:]
         writeDelayNanos = 0
         readDelayNanos = 0
         broadcaster.finish()
     }
 
     public func writeWithResponse(_ data: Data, to characteristic: CrystalGATT.Characteristic) async throws {
+        guard !isDisconnected else { throw GrinderBLE.TransportError.disconnected }
         guard let value = CrystalCodec.decode(data) else {
             throw TransportError(kind: .writeFailed, characteristic: characteristic)
         }
         ops.append(.write(characteristic, value))
         if writeDelayNanos > 0 { try await Task.sleep(nanoseconds: writeDelayNanos) }
+        guard !isDisconnected else { throw GrinderBLE.TransportError.disconnected }
         if writeFailures.contains(characteristic) {
             throw TransportError(kind: .writeFailed, characteristic: characteristic)
         }
         await onWriteHandler?(characteristic, value)
+        guard !isDisconnected else { throw GrinderBLE.TransportError.disconnected }
     }
 
     public func read(_ characteristic: CrystalGATT.Characteristic) async throws -> Data {
+        guard !isDisconnected else { throw GrinderBLE.TransportError.disconnected }
         ops.append(.read(characteristic))
         if readDelayNanos > 0 { try await Task.sleep(nanoseconds: readDelayNanos) }
         await onReadHandler?(characteristic)
+        guard !isDisconnected else { throw GrinderBLE.TransportError.disconnected }
+        if oneShotReadFailures.contains(characteristic) {
+            oneShotReadFailures.remove(characteristic)
+            throw TransportError(kind: .readFailed, characteristic: characteristic)
+        }
+        if let value = oneShotReadValues.removeValue(forKey: characteristic) {
+            return CrystalCodec.encode(value)
+        }
         if readFailures.contains(characteristic) {
             throw TransportError(kind: .readFailed, characteristic: characteristic)
         }
+        if let data = readDataOverrides[characteristic] { return data }
         return CrystalCodec.encode(readValues[characteristic] ?? 0)
     }
 
     public func setNotify(_ enabled: Bool, for characteristic: CrystalGATT.Characteristic) async throws {
+        guard !isDisconnected else { throw GrinderBLE.TransportError.disconnected }
         ops.append(.subscribe(characteristic))
         if subscribeFailures.contains(characteristic) {
             throw TransportError(kind: .subscribeFailed, characteristic: characteristic)

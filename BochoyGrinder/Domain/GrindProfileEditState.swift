@@ -8,7 +8,9 @@ import Observation
 final class GrindProfileEditState {
 
     private(set) var savedStepPlan: GrindStepPlan
+    private(set) var savedGrinderID: UUID?
     var editingStepPlan: GrindStepPlan
+    var editingGrinderID: UUID?
     var savedDose: Double? { savedStepPlan.steps[0].dose?.grams }
     var editingDose: Double? {
         get { editingStepPlan.steps[0].dose?.grams }
@@ -19,20 +21,22 @@ final class GrindProfileEditState {
         }
     }
 
-    convenience init(savedParameters: GrindParameters, savedDose: Double?) {
+    convenience init(savedParameters: GrindParameters, savedDose: Double?, savedGrinderID: UUID? = nil) {
         self.init(
             savedStepPlan: GrindStepPlan(first: Self.step(from: savedParameters)),
-            savedDose: savedDose
+            savedDose: savedDose, savedGrinderID: savedGrinderID
         )
     }
 
-    init(savedStepPlan: GrindStepPlan, savedDose: Double?) {
+    init(savedStepPlan: GrindStepPlan, savedDose: Double?, savedGrinderID: UUID? = nil) {
         var mirrored = savedStepPlan
         var first = mirrored.steps[0]
         first.dose = StepDose(grams: savedDose)
         mirrored.updateStep(first, at: 0)
         self.savedStepPlan = mirrored
         self.editingStepPlan = mirrored
+        self.savedGrinderID = savedGrinderID
+        self.editingGrinderID = savedGrinderID
     }
 
     var savedParameters: GrindParameters {
@@ -51,7 +55,7 @@ final class GrindProfileEditState {
     }
 
     /// 编辑区与已保存配置存在差异（DECISIONS.md §3 Dirty 标识）。
-    var isDirty: Bool { editingStepPlan != savedStepPlan }
+    var isDirty: Bool { editingStepPlan != savedStepPlan || editingGrinderID != savedGrinderID }
 
     /// 发送装填当前编辑值，无论是否已保存（ADR 0004）。
     var parametersToPush: GrindParameters { editingParameters }
@@ -62,10 +66,18 @@ final class GrindProfileEditState {
         let normalized = editingStepPlan.normalizedReferenceDoses()
         editingStepPlan = normalized
         savedStepPlan = normalized
+        savedGrinderID = editingGrinderID
     }
 
     func discardChanges() {
         editingStepPlan = savedStepPlan
+        editingGrinderID = savedGrinderID
+    }
+
+    /// 模型侧批量关联后同步存档值；尚未改机的草稿跟随，已有改机草稿保留。
+    func updateSavedGrinderID(_ grinderID: UUID?) {
+        if editingGrinderID == savedGrinderID { editingGrinderID = grinderID }
+        savedGrinderID = grinderID
     }
 
     private static func step(from parameters: GrindParameters) -> GrindStep {

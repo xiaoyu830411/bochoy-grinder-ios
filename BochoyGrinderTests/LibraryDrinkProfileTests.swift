@@ -348,6 +348,37 @@ final class LibraryDrinkProfileTests: XCTestCase {
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<GrindRecord>()), 1)
     }
 
+    func test_addProfile_capturesDefaultOnlyAtCreation() {
+        let drink = store.addDrink(name: "拿铁", type: .espresso)
+        let first = store.addGrinder(id: UUID(), name: "模拟器")
+        let second = store.addGrinder(id: UUID(), name: "真实磨豆机")
+        let existing = store.addProfile(name: "旧配置", to: drink)
+
+        store.setDefaultGrinder(second)
+        let created = store.addProfile(name: "新配置", to: drink)
+
+        XCTAssertEqual(created.grinderId, second.id)
+        XCTAssertEqual(existing.grinderId, first.id, "切换默认不得改写已有配置")
+    }
+
+    func test_addFirstGrinder_automaticallyBecomesDefault() {
+        let grinder = store.addGrinder(id: UUID(), name: "吧台磨")
+
+        XCTAssertTrue(grinder.isDefault)
+    }
+
+    func test_setDefaultGrinder_movesTheOnlyDefaultFlag() throws {
+        let first = store.addGrinder(id: UUID(), name: "吧台磨")
+        let second = store.addGrinder(id: UUID(), name: "手冲磨")
+        XCTAssertTrue(first.isDefault)
+        XCTAssertFalse(second.isDefault, "后续设备不能自动抢占默认")
+
+        store.setDefaultGrinder(second)
+
+        let defaults = try context.fetch(FetchDescriptor<Grinder>()).filter(\.isDefault)
+        XCTAssertEqual(defaults.map(\.id), [second.id])
+    }
+
     func test_renameGrinder_trimsAndPersistsOnlyTheName() {
         let id = UUID()
         let grinder = store.addGrinder(id: id, name: "吧台磨")
@@ -358,7 +389,90 @@ final class LibraryDrinkProfileTests: XCTestCase {
         XCTAssertEqual(grinder.name, "手冲磨")
     }
 
-    func test_deleteGrinder_unbindsButKeepsRecordSnapshot() throws {
+    func test_deleteGrinder_rejectsTransferToDeletedOrUnknownGrinder() throws {
+        let drink = store.addDrink(name: "手冲", type: .pourover)
+        let deleted = store.addGrinder(id: UUID(), name: "吧台磨")
+        let profile = store.addProfile(name: "原配置", to: drink)
+        let unknown = Grinder(id: UUID(), name: "未登记")
+
+        let selfTransfer = store.deleteGrinder(deleted, transferProfilesTo: deleted)
+        let unknownTransfer = store.deleteGrinder(deleted, transferProfilesTo: unknown)
+
+        XCTAssertFalse(selfTransfer)
+        XCTAssertFalse(unknownTransfer)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<Grinder>()), 1)
+        XCTAssertEqual(profile.grinderId, deleted.id)
+    }
+
+    func test_deleteDefaultWithMultipleRemaining_usesSelectedReplacement() throws {
+        let deleted = store.addGrinder(id: UUID(), name: "吧台磨")
+        let other = store.addGrinder(id: UUID(), name: "手冲磨")
+        let replacement = store.addGrinder(id: UUID(), name: "意式磨")
+
+        let didDelete = store.deleteGrinder(deleted, replacementDefault: replacement)
+
+        XCTAssertTrue(didDelete)
+        let grinders = try context.fetch(FetchDescriptor<Grinder>())
+        XCTAssertEqual(grinders.filter(\.isDefault).map(\.id), [replacement.id])
+        XCTAssertFalse(try XCTUnwrap(grinders.first { $0.id == other.id }).isDefault)
+    }
+
+    func test_deleteDefaultWithMultipleRemaining_requiresExplicitReplacement() throws {
+        let drink = store.addDrink(name: "手冲", type: .pourover)
+        let deleted = store.addGrinder(id: UUID(), name: "吧台磨")
+        store.addGrinder(id: UUID(), name: "手冲磨")
+        store.addGrinder(id: UUID(), name: "意式磨")
+        let profile = store.addProfile(name: "原默认配置", to: drink)
+
+        let didDelete = store.deleteGrinder(deleted, replacementDefault: nil)
+
+        XCTAssertFalse(didDelete)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<Grinder>()), 3)
+        XCTAssertEqual(profile.grinderId, deleted.id, "拒绝删除时不得部分修改配置")
+    }
+
+    func test_deleteDefaultWithOneRemaining_promotesRemainingGrinder() throws {
+        let deleted = store.addGrinder(id: UUID(), name: "吧台磨")
+        let remaining = store.addGrinder(id: UUID(), name: "手冲磨")
+
+        store.deleteGrinder(deleted)
+
+        let persisted = try XCTUnwrap(context.fetch(FetchDescriptor<Grinder>()).first { $0.id == remaining.id })
+        XCTAssertTrue(persisted.isDefault)
+    }
+
+    func test_deleteGrinderWithTransfer_movesOnlyDeletedGrindersProfiles() {
+        let drink = store.addDrink(name: "手冲", type: .pourover)
+        let deleted = store.addGrinder(id: UUID(), name: "吧台磨")
+        let destination = store.addGrinder(id: UUID(), name: "手冲磨")
+        let affected = store.addProfile(name: "待转移配置", to: drink)
+        let alreadyUnassigned = store.addProfile(name: "未关联配置", to: drink)
+        alreadyUnassigned.grinderId = nil
+        store.setDefaultGrinder(destination)
+        let unrelated = store.addProfile(name: "其他配置", to: drink)
+
+        store.deleteGrinder(deleted, transferProfilesTo: destination)
+
+        XCTAssertEqual(affected.grinderId, destination.id)
+        XCTAssertNil(alreadyUnassigned.grinderId, "原本未关联的配置不属于批量转移范围")
+        XCTAssertEqual(unrelated.grinderId, destination.id)
+    }
+
+    func test_deleteGrinderWithoutTransfer_leavesOnlyItsProfilesUnassigned() {
+        let drink = store.addDrink(name: "手冲", type: .pourover)
+        let deleted = store.addGrinder(id: UUID(), name: "吧台磨")
+        let other = store.addGrinder(id: UUID(), name: "手冲磨")
+        let affected = store.addProfile(name: "待转移配置", to: drink)
+        store.setDefaultGrinder(other)
+        let unrelated = store.addProfile(name: "其他配置", to: drink)
+
+        store.deleteGrinder(deleted)
+
+        XCTAssertNil(affected.grinderId)
+        XCTAssertEqual(unrelated.grinderId, other.id)
+    }
+
+    func test_deleteGrinder_keepsRecordNameSnapshot() throws {
         let grinder = store.addGrinder(id: UUID(), name: "吧台磨")
         let record = GrindRecord(
             origin: .appSession, manuallyStopped: false,
@@ -372,6 +486,6 @@ final class LibraryDrinkProfileTests: XCTestCase {
 
         store.deleteGrinder(grinder)
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<Grinder>()), 0)
-        XCTAssertEqual(record.grinderName, "吧台磨", "解绑不影响历史设备名快照")
+        XCTAssertEqual(record.grinderName, "吧台磨", "删除不影响历史设备名快照")
     }
 }

@@ -28,7 +28,8 @@ enum SeedData {
                 return (drink, profile)
             }
             let profile = GrindProfile(
-                name: "默认配置", drinkId: drink.id, beanIds: [], grinderId: nil,
+                name: "默认配置", drinkId: drink.id, beanIds: [],
+                grinderId: LibraryStore(context: context).defaultGrinder()?.id,
                 dose: 18, grind: 830, motor: 1200, feed: 88
             )
             context.insert(profile)
@@ -38,7 +39,8 @@ enum SeedData {
 
         let drink = Drink(name: "拿铁", type: .espresso, sortOrder: 0)
         let profile = GrindProfile(
-            name: "拿铁标准", drinkId: drink.id, beanIds: [], grinderId: nil,
+            name: "拿铁标准", drinkId: drink.id, beanIds: [],
+            grinderId: LibraryStore(context: context).defaultGrinder()?.id,
             dose: 18, grind: 830, motor: 1200, feed: 88
         )
         context.insert(drink)

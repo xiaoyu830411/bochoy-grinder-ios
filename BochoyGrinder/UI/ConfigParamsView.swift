@@ -27,7 +27,15 @@ struct ConfigParamsView: View {
     var allowsStepStructureEditing = false
     @State private var showReady = false
     @Query private var beans: [Bean]
+    @Query(sort: \Grinder.createdAt) private var grinders: [Grinder]
 
+    private var editingGrinderName: String {
+        guard let id = model.editState.editingGrinderID,
+              let grinder = grinders.first(where: { $0.id == id }) else {
+            return L10n.string("params.grinder.unassigned", language: model.appLanguage)
+        }
+        return grinder.name
+    }
     private var linkedCount: Int {
         model.profile.beanIds.count
     }
@@ -129,6 +137,31 @@ struct ConfigParamsView: View {
                         .accessibilityIdentifier("parameter.step.add")
                     }
 
+                    if allowsStepStructureEditing {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("params.grinder.label")
+                                .font(.system(size: 14, weight: .semibold))
+                            Picker(selection: Bindable(model.editState).editingGrinderID) {
+                                Text("params.grinder.unassigned").tag(UUID?.none)
+                                ForEach(grinders) { grinder in
+                                    Text(grinder.name).tag(UUID?.some(grinder.id))
+                                }
+                            } label: {
+                                Text(editingGrinderName)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .pickerStyle(.menu)
+                            .accessibilityIdentifier("parameter.grinder.picker")
+                            .accessibilityValue(editingGrinderName)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                        .cardStyle()
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("parameter.grinder.card")
+                        .disabled(model.coordinator.phase == .sending)
+                    }
+
                     NavigationLink {
                         ConfigBeanLinksView(model: model)
                     } label: {
@@ -160,8 +193,7 @@ struct ConfigParamsView: View {
                     } else {
                         VStack(spacing: 10) {
                             Button {
-                                model.coordinator.beginPreparation(model.editState.stepsToPush)
-                                showReady = true
+                                if model.beginCurrentProfilePreparation() { showReady = true }
                             } label: {
                                 HStack(spacing: 9) {
                                     if model.coordinator.phase == .sending {
@@ -173,9 +205,9 @@ struct ConfigParamsView: View {
                                 }
                             }
                             .buttonStyle(PrimaryButtonStyle())
-                            .disabled(!model.coordinator.isConnected || model.coordinator.phase == .sending)
+                            .disabled(!model.canPrepareCurrentProfile || model.coordinator.phase == .sending)
 
-                            Text(model.coordinator.isConnected ? "params.send.notice" : "state.notConnected")
+                            Text(!model.canPrepareCurrentProfile ? "params.grinder.required" : "params.send.notice")
                                 .font(.system(size: 12))
                                 .foregroundStyle(Theme.muted)
                         }
@@ -192,8 +224,11 @@ struct ConfigParamsView: View {
         .navigationBarHidden(true)
         .onChange(of: model.coordinator.phase) { _, phase in
             switch phase {
-            case .awaitingSync, .sending, .readyToStart, .starting, .failure:
+            case .awaitingSync, .sending, .readyToStart, .starting:
                 showReady = model.coordinator.multiStepRun?.hasStarted != true
+            case .failure:
+                showReady = model.coordinator.pushedParameters != nil
+                    && model.coordinator.multiStepRun?.hasStarted != true
             case .grinding, .completedWithoutRecord, .idle:
                 showReady = false
             }

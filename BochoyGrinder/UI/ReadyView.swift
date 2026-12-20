@@ -21,9 +21,9 @@ struct ReadyView: View {
     }
 
     private var failureKey: String? {
-        guard !model.coordinator.isPhysicalSessionActive else { return nil }
-        if case .failure(let key) = model.coordinator.phase { return key }
-        return nil
+        guard case .failure(let key) = model.coordinator.phase else { return nil }
+        if model.coordinator.isPhysicalSessionActive, key == "ready.resyncRequired" { return nil }
+        return key
     }
 
     private var showsReadyContent: Bool {
@@ -32,9 +32,9 @@ struct ReadyView: View {
     }
 
     private var heading: LocalizedStringKey {
-        if model.coordinator.isPhysicalSessionActive { return "ready.physicalGrinding" }
         if awaitingContinuation { return "multi.continue.heading" }
         if failureKey != nil { return "ready.syncFailedHeading" }
+        if model.coordinator.isPhysicalSessionActive { return "ready.physicalGrinding" }
         guard model.coordinator.currentPreparedStep != nil else {
             return showsReadyContent ? "ready.heading" : "ready.syncingHeading"
         }
@@ -47,10 +47,24 @@ struct ReadyView: View {
         return "\(String(format: "%g", grams)) g"
     }
 
+    private var showsAlreadyInPlaceHint: Bool {
+        showsReadyContent && model.coordinator.parametersAlreadyInPlace
+    }
+
+    /// 按需建连发生在进入 `.sending` 之前，准备与同步两个阶段都要显示连接并检查中。
+    private var isWaitingForOnDemandConnection: Bool {
+        guard !model.coordinator.isConnected else { return false }
+        switch model.coordinator.phase {
+        case .awaitingSync, .sending: return true
+        default: return false
+        }
+    }
+
     private var preparationHint: LocalizedStringKey? {
-        if model.coordinator.isPhysicalSessionActive { return nil }
         if awaitingContinuation { return "multi.continue.hint" }
         if failureKey != nil { return "ready.syncFailedHint" }
+        if model.coordinator.isPhysicalSessionActive { return nil }
+        if showsAlreadyInPlaceHint { return "ready.alreadyInPlace" }
         return showsReadyContent ? "ready.readyHint" : "ready.syncingHint"
     }
 
@@ -87,6 +101,9 @@ struct ReadyView: View {
                             Text(preparationHint)
                                 .font(.system(size: 13))
                                 .foregroundStyle(Theme.muted)
+                                .accessibilityIdentifier(
+                                    showsAlreadyInPlaceHint ? "ready.alreadyInPlace" : "ready.preparationHint"
+                                )
                         }
                     }
 
@@ -118,16 +135,20 @@ struct ReadyView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(model.grinderName.isEmpty ? "CRYSTAL" : model.grinderName)
                                     .font(.system(size: 16, weight: .semibold))
-                                if model.coordinator.isPhysicalSessionActive {
-                                    Text("ready.physicalGrinding")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(Theme.accent)
-                                } else if let failureKey {
+                                if let failureKey {
                                     Text(LocalizedStringKey(failureKey))
                                         .font(.system(size: 12))
                                         .foregroundStyle(Theme.danger)
+                                } else if model.coordinator.isPhysicalSessionActive {
+                                    Text("ready.physicalGrinding")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Theme.accent)
                                 } else if case .starting = model.coordinator.phase {
                                     Text("state.starting")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Theme.muted)
+                                } else if isWaitingForOnDemandConnection {
+                                    Text("ready.connectingAndChecking")
                                         .font(.system(size: 12))
                                         .foregroundStyle(Theme.muted)
                                 } else if model.coordinator.isReadyForStart {
@@ -164,7 +185,7 @@ struct ReadyView: View {
                         ReadyCheck(
                             title: "ready.connected",
                             isComplete: model.coordinator.isConnected,
-                            isFailed: !model.coordinator.isConnected,
+                            isFailed: false,
                             identifier: "ready.connection"
                         )
                         if case .unknown = model.coordinator.systemState {
@@ -215,12 +236,21 @@ struct ReadyView: View {
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(!model.coordinator.isConnected || model.coordinator.systemState != .idle)
                     .accessibilityIdentifier("multi.continue")
+                } else if failureKey == "push.unconfirmed" {
+                    Button("action.recheck") {
+                        Task { await model.coordinator.recheckParameters() }
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(model.coordinator.pushedParameters == nil)
+                    .accessibilityIdentifier("ready.recheck")
                 } else if failureKey != nil {
-                    Button("ready.resync") {
+                    // 同一恢复动作（retryPreparation 自动按需建连），文案按失败原因区分：
+                    // 建连失败叫「重试连接」，参数未到位等仍叫「重新同步」。
+                    Button(failureKey == "grinder.not.connected" ? "ready.retryConnection" : "ready.resync") {
                         Task { await model.coordinator.retryPreparation() }
                     }
                     .buttonStyle(SecondaryButtonStyle())
-                    .disabled(!model.coordinator.isConnected || model.coordinator.pushedParameters == nil)
+                    .disabled(model.coordinator.pushedParameters == nil)
                     .accessibilityIdentifier("ready.retry")
                 }
                 if !model.coordinator.isPhysicalSessionActive, !awaitingContinuation {

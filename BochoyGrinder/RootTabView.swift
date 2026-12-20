@@ -10,7 +10,6 @@ struct RootTabView: View {
     @State private var hidesBottomNav = false
     @State private var openedRecord: GrindRecord?
     @State private var onboarding = FirstPairingOnboardingStore.makeDefault()
-    @State private var reconnect = ReconnectPromptState()
     @Query(sort: \Grinder.createdAt) private var pairedGrinders: [Grinder]
     @Query(sort: \GrindRecord.startedAt, order: .reverse)
     private var records: [GrindRecord]
@@ -21,18 +20,6 @@ struct RootTabView: View {
             return !onboarding.isResolved
         }
         return onboarding.shouldShow(mode: model.mode, pairedCount: pairedGrinders.count)
-    }
-
-    private var shouldPresentReconnect: Bool {
-        let mode: AppModel.Mode = CommandLine.arguments.contains("-ui-testing-reconnect") ? .real : model.mode
-        return reconnect.shouldShow(
-            mode: mode, pendingCount: pendingGrinders.count,
-            automaticReconnectTimedOut: model.automaticReconnectTimedOut
-        )
-    }
-
-    private var pendingGrinders: [Grinder] {
-        pairedGrinders.filter { !model.isConnected(to: $0.id) }
     }
 
     private var showsSessionCover: Bool {
@@ -70,7 +57,6 @@ struct RootTabView: View {
         .onPreferenceChange(PrototypeBottomNavVisibilityKey.self) { hidesBottomNav = $0 }
         .onAppear { model.setForeground(scenePhase == .active) }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { reconnect.reset() }
             model.setForeground(phase == .active)
         }
         .onChange(of: model.quickCaptureRecord?.id) { _, recordID in
@@ -113,20 +99,18 @@ struct RootTabView: View {
             OnboardingView(model: model, store: onboarding)
         }
         .sheet(isPresented: Binding(
-            get: { shouldPresentReconnect },
-            set: { if !$0 { reconnect.dismiss() } }
-        )) {
-            ReconnectPromptView(model: model, grinders: pendingGrinders) {
-                reconnect.dismiss()
-            }
-        }
-        .sheet(isPresented: Binding(
             get: { model.showsQuickCapture },
             set: { if !$0 { model.dismissQuickCapture() } }
         )) {
             if let record = model.quickCaptureRecord {
                 QuickCaptureView(record: record)
             }
+        }
+        .sheet(item: Binding(
+            get: { model.profileAssociationOffer },
+            set: { if $0 == nil { model.dismissProfileAssociationOffer() } }
+        )) { offer in
+            ProfileAssociationOfferView(model: model, offer: offer)
         }
         .overlay(alignment: .bottom) {
             if let toast = model.toastMessage {
@@ -138,88 +122,37 @@ struct RootTabView: View {
     }
 }
 
-private struct ReconnectPromptView: View {
+private struct ProfileAssociationOfferView: View {
     let model: AppModel
-    let grinders: [Grinder]
-    let onDismiss: () -> Void
+    let offer: ProfileAssociationOffer
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 18) {
-                    Text("reconnect.title")
-                        .font(.system(size: 24, weight: .bold))
-                        .padding(.top, 12)
-                    Text("reconnect.description")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.muted)
-                        .multilineTextAlignment(.center)
-
-                    VStack(spacing: 10) {
-                        ForEach(grinders) { grinder in
-                            HStack(spacing: 12) {
-                                Image(systemName: "antenna.radiowaves.left.and.right")
-                                    .foregroundStyle(Theme.accent)
-                                Text(grinder.name).font(.system(size: 16, weight: .semibold))
-                                Spacer()
-                                if model.isConnected(to: grinder.id) {
-                                    Text("state.connected").font(.system(size: 13)).foregroundStyle(Theme.accent)
-                                } else {
-                                    Button {
-                                        Task { await connect(grinder.id) }
-                                    } label: {
-                                        if model.isConnecting(to: grinder.id) {
-                                            ProgressView().controlSize(.small)
-                                        } else {
-                                            Text("action.connect")
-                                        }
-                                    }
-                                    .disabled(model.isConnecting(to: grinder.id))
-                                    .accessibilityLabel(Text(verbatim: "\(L10n.string("action.connect", language: model.appLanguage))\(grinder.name)"))
-                                }
-                            }
-                            .padding(14)
-                            .background(Theme.bg, in: RoundedRectangle(cornerRadius: 13))
-                        }
-                    }
-
-                    Button("reconnect.connectAll") {
-                        Task {
-                            for grinder in grinders where !model.isConnected(to: grinder.id) {
-                                await connect(grinder.id)
-                            }
-                            if grinders.allSatisfy({ model.isConnected(to: $0.id) }) { onDismiss() }
-                        }
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(grinders.contains { model.isConnecting(to: $0.id) })
-                    Button("reconnect.ignore") { onDismiss() }
-                        .buttonStyle(SecondaryButtonStyle())
-                    Text("reconnect.note")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.muted)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(22)
-            }
-            .background(Theme.surface.ignoresSafeArea())
-            .foregroundStyle(Theme.ink)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("reconnect.prompt")
+        VStack(spacing: 18) {
+            Text("profiles.associate.new.title")
+                .font(.system(size: 24, weight: .bold))
+                .padding(.top, 12)
+            Text(offer.grinderName)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+            Text("profiles.associate.new.count \(offer.profileCount)")
+                .font(.system(size: 14))
+            Text("profiles.associate.new.note")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.muted)
+                .multilineTextAlignment(.center)
+            Button("profiles.associate.new.accept") { model.acceptProfileAssociationOffer() }
+                .buttonStyle(PrimaryButtonStyle())
+            Button("profiles.associate.new.dismiss") { model.dismissProfileAssociationOffer() }
+                .buttonStyle(SecondaryButtonStyle())
         }
+        .padding(22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.surface.ignoresSafeArea())
+        .foregroundStyle(Theme.ink)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("reconnect.sheet")
-        .presentationDetents([.fraction(0.6)])
+        .accessibilityIdentifier("profiles.association.offer")
+        .presentationDetents([.fraction(0.45)])
         .prototypeSheet()
-    }
-
-    private func connect(_ id: UUID) async {
-        do {
-            try await model.connectGrinder(id: id)
-            if grinders.allSatisfy({ model.isConnected(to: $0.id) }) { onDismiss() }
-        } catch {
-            model.connectionError = "error.connect"
-        }
     }
 }
 

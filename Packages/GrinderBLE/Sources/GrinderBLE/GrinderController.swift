@@ -30,6 +30,30 @@ public struct GrinderSnapshot: Equatable, Sendable {
     public init() {}
 }
 
+public enum ParameterPushOutcome: Equatable, Sendable {
+    case alreadyInPlace(GrinderSystemState)
+    case adjustmentStarted
+}
+
+public enum GrinderCommandStep: Equatable, Sendable {
+    case targetAngle
+    case applyAdjustment
+    case motorRPM
+    case feedRPM
+    case smartStart
+    case stop
+}
+
+public enum GrinderCommandError: Error, Equatable {
+    case notWritten(GrinderControllerError)
+    case writeUnknown(GrinderCommandStep)
+}
+
+public enum StopOutcome: Equatable, Sendable {
+    case stopWritten
+    case alreadyIdle
+}
+
 public enum GrinderControllerError: Error, Equatable {
     /// 写入前校验失败（§4.3）：非法值不得触碰传输层。
     case invalidValue(UInt16, CrystalGATT.Characteristic)
@@ -39,10 +63,25 @@ public enum GrinderControllerError: Error, Equatable {
     case systemStateUnavailable
     /// 启动联锁失败：只有刚刚读取到的已知空闲状态才允许启动。
     case unsafeStartState(GrinderSystemState?)
+    /// 停止联锁失败：只有刚刚读取到的运行状态才允许写停止。
+    case unsafeStopState(GrinderSystemState?)
     /// 参数同步联锁失败：只有刚刚读取到的已知空闲状态才允许应用研磨度。
     case unsafeParameterState(GrinderSystemState?)
+    /// 参数读取的传输失败；不得与实际寄存器值混为一谈。
+    case parameterTransportFailed(CrystalGATT.Characteristic)
+    /// 参数读取字节无法解码；不得按实际值 0 报不匹配。
+    case parameterDecodeFailed(CrystalGATT.Characteristic)
     /// 回读值与目标值不一致：未到位，不得解锁启动（DECISIONS.md §4）。
     case notInPlace(characteristic: CrystalGATT.Characteristic, expected: UInt16, actual: UInt16)
+}
+
+/// 真机舵机位置存在 ±1 量化抖动（工厂确认正常，DECISIONS.md §4）：
+/// SERVO_ANGLE 以 expected−1…expected+1 区间判定到位；其余参数仍严格相等。
+enum ServoAngleTolerance {
+    static func isInPlace(expected: UInt16, actual: UInt16) -> Bool {
+        let difference = expected > actual ? expected - actual : actual - expected
+        return difference <= 1
+    }
 }
 
 /// 磨豆机控制器（单台设备）。
@@ -156,81 +195,160 @@ public actor GrinderController {
     /// 主动预检已知空闲后完整下发四项写操作，并登记刀盘调整回调。
     /// 写入后不在调整过程中轮询参数；真实空闲到达后由 `verifyParameters` 做最终单次校验。
     /// 预检与四项写入是同一个串行单元，防止其他命令插入两次研磨度写操作之间。
+    @discardableResult
     public func pushAllForAdjustment(
         grind: UInt16, motor: UInt16, feed: UInt16,
         onParameterAdjustment: (@Sendable () async -> Void)? = nil,
         onParameterAdjustmentCancelled: (@Sendable () async -> Void)? = nil
-    ) async throws {
+    ) async throws -> ParameterPushOutcome {
         let target = try validated(grind, for: .targetAngle)
         let apply = CrystalCodec.encode(CrystalGATT.BootCommand.applyTarget.rawValue)
         let motorData = try validated(motor, for: .motorRPM)
         let feedData = try validated(feed, for: .feedRPM)
         let transport = self.transport
-        let state = try await serial { () throws -> GrinderSystemState? in
-            let stateData = try await transport.read(.systemState)
-            let state = CrystalCodec.decode(stateData).map(GrinderSystemState.init(rawValue:))
-            if state?.isKnownSafeIdle == true {
-                try await transport.writeWithResponse(target, to: .targetAngle)
+        let result = try await serial {
+            () throws -> (state: GrinderSystemState?, outcome: ParameterPushOutcome) in
+            let stateData: Data
+            do {
+                stateData = try await transport.read(.systemState)
+            } catch {
+                throw GrinderCommandError.notWritten(.parameterTransportFailed(.systemState))
+            }
+            guard let rawState = CrystalCodec.decode(stateData) else {
+                throw GrinderCommandError.notWritten(.parameterDecodeFailed(.systemState))
+            }
+            let state = GrinderSystemState(rawValue: rawState)
+            let effectiveState: GrinderSystemState? = state
+            if state.isKnownSafeIdle {
+                let readPreflight: @Sendable (CrystalGATT.Characteristic) async throws -> Data = { characteristic in
+                    do {
+                        return try await transport.read(characteristic)
+                    } catch {
+                        throw GrinderCommandError.notWritten(.parameterTransportFailed(characteristic))
+                    }
+                }
+                let servo = try await readPreflight(.servoAngle)
+                let motorRead = try await readPreflight(.motorRPM)
+                let feedRead = try await readPreflight(.feedRPM)
+                guard let servoValue = CrystalCodec.decode(servo) else {
+                    throw GrinderCommandError.notWritten(.parameterDecodeFailed(.servoAngle))
+                }
+                guard let motorValue = CrystalCodec.decode(motorRead) else {
+                    throw GrinderCommandError.notWritten(.parameterDecodeFailed(.motorRPM))
+                }
+                guard let feedValue = CrystalCodec.decode(feedRead) else {
+                    throw GrinderCommandError.notWritten(.parameterDecodeFailed(.feedRPM))
+                }
+                if ServoAngleTolerance.isInPlace(expected: grind, actual: servoValue),
+                   motorValue == motor, feedValue == feed {
+                    return (state, .alreadyInPlace(state))
+                }
+                do {
+                    try await transport.writeWithResponse(target, to: .targetAngle)
+                } catch {
+                    throw GrinderCommandError.writeUnknown(.targetAngle)
+                }
                 await onParameterAdjustment?()
                 do {
                     try await transport.writeWithResponse(apply, to: .bootSign)
                 } catch {
                     await onParameterAdjustmentCancelled?()
-                    throw error
+                    throw GrinderCommandError.writeUnknown(.applyAdjustment)
                 }
-                try await transport.writeWithResponse(motorData, to: .motorRPM)
-                try await transport.writeWithResponse(feedData, to: .feedRPM)
+                do {
+                    try await transport.writeWithResponse(motorData, to: .motorRPM)
+                } catch {
+                    throw GrinderCommandError.writeUnknown(.motorRPM)
+                }
+                do {
+                    try await transport.writeWithResponse(feedData, to: .feedRPM)
+                } catch {
+                    throw GrinderCommandError.writeUnknown(.feedRPM)
+                }
             }
-            return state
+            return (effectiveState, .adjustmentStarted)
         }
-        snapshot.state = state
-        guard state?.isKnownSafeIdle == true else {
-            throw GrinderControllerError.unsafeParameterState(state)
+        snapshot.state = result.state
+        guard result.state?.isKnownSafeIdle == true else {
+            throw GrinderCommandError.notWritten(.unsafeParameterState(result.state))
         }
         snapshot.currentSetting = grind
         snapshot.targetSetting = grind
         snapshot.motorRPM = motor
         snapshot.feed = feed
+        return result.outcome
     }
 
     /// 调整结束后的单次参数回读；三项全部一致才通过。
     public func verifyParameters(grind: UInt16, motor: UInt16, feed: UInt16) async throws {
         let transport = self.transport
         let values = try await serial {
-            let servo = try await transport.read(.servoAngle)
-            let motorRead = try await transport.read(.motorRPM)
-            let feedRead = try await transport.read(.feedRPM)
-            return (
-                CrystalCodec.decode(servo), CrystalCodec.decode(motorRead), CrystalCodec.decode(feedRead)
+            let read: @Sendable (CrystalGATT.Characteristic) async throws -> Data = { characteristic in
+                do {
+                    return try await transport.read(characteristic)
+                } catch {
+                    throw GrinderControllerError.parameterTransportFailed(characteristic)
+                }
+            }
+            let stateData = try await read(.systemState)
+            guard let rawState = CrystalCodec.decode(stateData) else {
+                throw GrinderControllerError.parameterDecodeFailed(.systemState)
+            }
+            let state = GrinderSystemState(rawValue: rawState)
+            guard state.isKnownSafeIdle else {
+                throw GrinderControllerError.unsafeParameterState(state)
+            }
+            let servo = try await read(.servoAngle)
+            let motorRead = try await read(.motorRPM)
+            let feedRead = try await read(.feedRPM)
+            guard let servoValue = CrystalCodec.decode(servo) else {
+                throw GrinderControllerError.parameterDecodeFailed(.servoAngle)
+            }
+            guard let motorValue = CrystalCodec.decode(motorRead) else {
+                throw GrinderControllerError.parameterDecodeFailed(.motorRPM)
+            }
+            guard let feedValue = CrystalCodec.decode(feedRead) else {
+                throw GrinderControllerError.parameterDecodeFailed(.feedRPM)
+            }
+            return (state, servoValue, motorValue, feedValue)
+        }
+        snapshot.state = values.0
+        if !ServoAngleTolerance.isInPlace(expected: grind, actual: values.1) {
+            throw GrinderControllerError.notInPlace(
+                characteristic: .servoAngle, expected: grind, actual: values.1
             )
         }
-        if values.0 != grind {
+        if values.2 != motor {
             throw GrinderControllerError.notInPlace(
-                characteristic: .servoAngle, expected: grind, actual: values.0 ?? 0
+                characteristic: .motorRPM, expected: motor, actual: values.2
             )
         }
-        if values.1 != motor {
+        if values.3 != feed {
             throw GrinderControllerError.notInPlace(
-                characteristic: .motorRPM, expected: motor, actual: values.1 ?? 0
-            )
-        }
-        if values.2 != feed {
-            throw GrinderControllerError.notInPlace(
-                characteristic: .feedRPM, expected: feed, actual: values.2 ?? 0
+                characteristic: .feedRPM, expected: feed, actual: values.3
             )
         }
     }
 
     /// §5.1 启动。首版仅智能启动（ADR 0003）。
     /// 状态读取和启动写入在同一串行单元内；只有读取到已知 idle 才写 BOOT_SIGN=3。
-    public func start() async throws {
+    public func start(onSmartStart: (@Sendable () async -> Void)? = nil) async throws {
         let data = CrystalCodec.encode(CrystalGATT.BootCommand.smartStart.rawValue)
         let transport = self.transport
         let outcome = try await serial {
             () throws -> (state: GrinderSystemState?, writeError: Error?) in
-            let stateData = try await transport.read(.systemState)
-            let state = CrystalCodec.decode(stateData).map(GrinderSystemState.init(rawValue:))
-            if state?.isKnownSafeIdle == true {
+            let stateData: Data
+            do {
+                stateData = try await transport.read(.systemState)
+            } catch {
+                throw GrinderCommandError.notWritten(.parameterTransportFailed(.systemState))
+            }
+            guard let rawState = CrystalCodec.decode(stateData) else {
+                throw GrinderCommandError.notWritten(.systemStateUnavailable)
+            }
+            let state = GrinderSystemState(rawValue: rawState)
+            if state.isKnownSafeIdle {
+                await onSmartStart?()
                 do {
                     try await transport.writeWithResponse(data, to: .bootSign)
                 } catch {
@@ -240,18 +358,40 @@ public actor GrinderController {
             return (state, nil)
         }
         snapshot.state = outcome.state
-        if let writeError = outcome.writeError { throw writeError }
+        if outcome.writeError != nil { throw GrinderCommandError.writeUnknown(.smartStart) }
         guard outcome.state?.isKnownSafeIdle == true else {
-            throw GrinderControllerError.unsafeStartState(outcome.state)
+            throw GrinderCommandError.notWritten(.unsafeStartState(outcome.state))
         }
     }
 
     /// §5.1 停止：必须写 BOOT_SIGN=4；MT_RPM=0 不是等价停止。
-    public func stop() async throws {
+    @discardableResult
+    public func stop(onStopRequested: (@Sendable () async -> Void)? = nil) async throws -> StopOutcome {
         let data = CrystalCodec.encode(CrystalGATT.BootCommand.stop.rawValue)
         let transport = self.transport
-        try await serial {
-            try await transport.writeWithResponse(data, to: .bootSign)
+        let outcome = try await serial {
+            let stateData: Data
+            do {
+                stateData = try await transport.read(.systemState)
+            } catch {
+                throw GrinderCommandError.notWritten(.parameterTransportFailed(.systemState))
+            }
+            guard let rawState = CrystalCodec.decode(stateData) else {
+                throw GrinderCommandError.notWritten(.systemStateUnavailable)
+            }
+            let state = GrinderSystemState(rawValue: rawState)
+            if state.isKnownSafeIdle { return StopOutcome.alreadyIdle }
+            guard state == .grinding else {
+                throw GrinderCommandError.notWritten(.unsafeStopState(state))
+            }
+            await onStopRequested?()
+            do {
+                try await transport.writeWithResponse(data, to: .bootSign)
+            } catch {
+                throw GrinderCommandError.writeUnknown(.stop)
+            }
+            return StopOutcome.stopWritten
         }
+        return outcome
     }
 }

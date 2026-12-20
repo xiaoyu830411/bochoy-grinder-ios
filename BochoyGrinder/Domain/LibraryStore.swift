@@ -184,7 +184,7 @@ struct LibraryStore {
     func addProfile(name: String, to drink: Drink) -> GrindProfile {
         let suggestion = Self.defaultParameters()
         let profile = GrindProfile(
-            name: name, drinkId: drink.id, beanIds: [], grinderId: nil,
+            name: name, drinkId: drink.id, beanIds: [], grinderId: defaultGrinder()?.id,
             dose: suggestion.dose, grind: suggestion.grind, motor: suggestion.motor, feed: suggestion.feed
         )
         context.insert(profile)
@@ -206,6 +206,14 @@ struct LibraryStore {
         context.insert(profile)
         try? context.save()
         return profile
+    }
+
+    func associateUnassignedProfiles(with grinder: Grinder) {
+        let profiles = (try? context.fetch(FetchDescriptor<GrindProfile>())) ?? []
+        for profile in profiles where profile.grinderId == nil {
+            profile.grinderId = grinder.id
+        }
+        try? context.save()
     }
 
     func deleteProfile(_ profile: GrindProfile) {
@@ -236,10 +244,30 @@ struct LibraryStore {
 
     @discardableResult
     func addGrinder(id: UUID, name: String) -> Grinder {
+        let existing = (try? context.fetch(FetchDescriptor<Grinder>())) ?? []
         let grinder = Grinder(id: id, name: name)
+        grinder.isDefault = existing.isEmpty
         context.insert(grinder)
         try? context.save()
         return grinder
+    }
+
+    @discardableResult
+    func defaultGrinder() -> Grinder? {
+        let grinders = (try? context.fetch(FetchDescriptor<Grinder>())) ?? []
+        let defaults = grinders.filter(\.isDefault)
+        if defaults.count == 1 { return defaults[0] }
+        guard let fallback = grinders.min(by: { $0.createdAt < $1.createdAt }) else { return nil }
+        setDefaultGrinder(fallback)
+        return fallback
+    }
+
+    func setDefaultGrinder(_ grinder: Grinder) {
+        let grinders = (try? context.fetch(FetchDescriptor<Grinder>())) ?? []
+        for candidate in grinders {
+            candidate.isDefault = candidate.id == grinder.id
+        }
+        try? context.save()
     }
 
     func renameGrinder(_ grinder: Grinder, to newName: String) {
@@ -247,9 +275,37 @@ struct LibraryStore {
         try? context.save()
     }
 
-    /// 解绑只移除登记；历史记录的设备名快照保留。
-    func deleteGrinder(_ grinder: Grinder) {
+    /// 删除登记；名下配置变为未关联，历史记录的设备名快照保留。
+    @discardableResult
+    func deleteGrinder(
+        _ grinder: Grinder,
+        transferProfilesTo destination: Grinder? = nil,
+        replacementDefault: Grinder? = nil
+    ) -> Bool {
+        let remaining = ((try? context.fetch(FetchDescriptor<Grinder>())) ?? [])
+            .filter { $0.id != grinder.id }
+        if let destination, !remaining.contains(where: { $0.id == destination.id }) {
+            return false
+        }
+        if grinder.isDefault && remaining.count > 1 {
+            guard let replacementDefault,
+                  remaining.contains(where: { $0.id == replacementDefault.id }) else { return false }
+        }
+        let profiles = (try? context.fetch(FetchDescriptor<GrindProfile>())) ?? []
+        for profile in profiles where profile.grinderId == grinder.id {
+            profile.grinderId = destination?.id
+        }
+        if grinder.isDefault {
+            if remaining.count == 1 {
+                remaining[0].isDefault = true
+            } else if remaining.count > 1 {
+                for candidate in remaining {
+                    candidate.isDefault = candidate.id == replacementDefault?.id
+                }
+            }
+        }
         context.delete(grinder)
         try? context.save()
+        return true
     }
 }

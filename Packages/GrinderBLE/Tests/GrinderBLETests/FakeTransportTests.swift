@@ -44,6 +44,52 @@ final class FakeTransportTests: XCTestCase {
         } catch {}
     }
 
+    func test_disconnectDuringRead_failsInsteadOfReturningRegisterValue() async {
+        let fake = FakeTransport()
+        await fake.setOnRead { _ in await fake.simulateDisconnect() }
+        do {
+            _ = try await fake.read(.systemState)
+            XCTFail("读取途中断链不得返回寄存器值")
+        } catch {
+            XCTAssertEqual(error as? TransportError, .disconnected)
+        }
+    }
+
+    func test_simulateDisconnect_rejectsSubsequentSubscription() async {
+        let fake = FakeTransport()
+        await fake.simulateDisconnect()
+        do {
+            try await fake.setNotify(true, for: .systemState)
+            XCTFail("断链后的订阅必须失败")
+        } catch {
+            XCTAssertEqual(error as? TransportError, .disconnected)
+        }
+    }
+
+    func test_simulateDisconnect_finishesNotificationStream() async {
+        let fake = FakeTransport()
+        let stream = await fake.notifications
+        let finished = expectation(description: "通知流结束")
+        let consumer = Task {
+            for await _ in stream {}
+            finished.fulfill()
+        }
+        await fake.simulateDisconnect()
+        await fulfillment(of: [finished], timeout: 0.1)
+        consumer.cancel()
+    }
+
+    func test_simulateDisconnect_rejectsSubsequentReadWithDisconnectedError() async {
+        let fake = FakeTransport()
+        await fake.simulateDisconnect()
+        do {
+            _ = try await fake.read(.systemState)
+            XCTFail("断链后的读取必须失败")
+        } catch {
+            XCTAssertEqual(error as? TransportError, .disconnected)
+        }
+    }
+
     func test_reset_clearsOpsAndScripting() async throws {
         let fake = FakeTransport()
         await fake.setReadValues([.servoAngle: 830])

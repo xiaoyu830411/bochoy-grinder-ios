@@ -43,31 +43,6 @@ final class FirstPairingOnboardingTests: XCTestCase {
         }
     }
 
-    func test_coldLaunchWithPairedDisconnectedGrinders_waitsForTimeoutBeforePrompt() {
-        let state = ReconnectPromptState()
-
-        XCTAssertFalse(state.shouldShow(mode: .real, pendingCount: 2, automaticReconnectTimedOut: false))
-        XCTAssertTrue(state.shouldShow(mode: .real, pendingCount: 2, automaticReconnectTimedOut: true))
-        XCTAssertFalse(state.shouldShow(mode: .demo, pendingCount: 2, automaticReconnectTimedOut: true))
-        XCTAssertFalse(state.shouldShow(mode: .real, pendingCount: 0, automaticReconnectTimedOut: true))
-    }
-
-    func test_ignoringReconnect_appliesOnlyToCurrentForegroundSession() {
-        let state = ReconnectPromptState()
-        state.dismiss()
-
-        XCTAssertFalse(state.shouldShow(mode: .real, pendingCount: 1, automaticReconnectTimedOut: true))
-        state.reset()
-        XCTAssertTrue(state.shouldShow(mode: .real, pendingCount: 1, automaticReconnectTimedOut: true))
-    }
-
-    func test_reconnectBackoff_isExponentialAndCapped() {
-        XCTAssertEqual(ReconnectBackoff.delay(forAttempt: 0), 1)
-        XCTAssertEqual(ReconnectBackoff.delay(forAttempt: 1), 2)
-        XCTAssertEqual(ReconnectBackoff.delay(forAttempt: 2), 4)
-        XCTAssertEqual(ReconnectBackoff.delay(forAttempt: 8), 30)
-    }
-
     func test_selectingDevice_enablesPairingWithDefaultName() {
         let state = OnboardingFlowState(defaultName: "厨房磨豆机")
 
