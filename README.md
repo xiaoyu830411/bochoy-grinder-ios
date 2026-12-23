@@ -21,6 +21,10 @@ https://testflight.apple.com/join/tWjEBQF6
 
 A real CRYSTAL grinder is required for end-to-end use. The app works in demo mode without hardware.
 
+## Related Projects
+
+- [Bochoy Grinder for Android](https://github.com/xiaoyu830411/bochoy-grinder-android) — control the grinder and save presets on Android.
+
 ## Requirements
 
 - iOS 17+ (a physical device; the iOS Simulator has no BLE)

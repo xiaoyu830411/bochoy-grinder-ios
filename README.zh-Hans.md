@@ -21,6 +21,10 @@ https://testflight.apple.com/join/tWjEBQF6
 
 完整功能需要真实 CRYSTAL 磨豆机；无硬件时可使用演示模式。
 
+## 相关项目
+
+- [Bochoy Grinder Android 版](https://github.com/xiaoyu830411/bochoy-grinder-android) — 在 Android 上控制磨豆机并保存配置。
+
 ## 环境要求
 
 - iOS 17+（必须真机；iOS 模拟器没有 BLE）
